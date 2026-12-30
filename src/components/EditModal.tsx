@@ -1,6 +1,6 @@
 'use client';
 
-import React, { useState, useEffect } from 'react';
+import React, { useState } from 'react';
 import { useResumeStore } from '../store/useResumeStore';
 import { X, Plus, Trash2, Edit2, Check, RotateCcw } from 'lucide-react';
 import { EducationItem, CourseItem, ExperienceItem, LanguageItem } from '../types/resume';
@@ -18,7 +18,7 @@ export default function EditModal({ section, onClose }: EditModalProps) {
     addLanguage, updateLanguage, deleteLanguage,
     addSkill, removeSkill } = useResumeStore();
 
-  // Local state for basic section forms
+  // Local state for basic section forms (initialized cleanly per section mount)
   const [personalForm, setPersonalForm] = useState(data.personal);
   const [goalsForm, setGoalsForm] = useState({
     targetRoles: data.goals.targetRoles.join(', '),
@@ -49,26 +49,6 @@ export default function EditModal({ section, onClose }: EditModalProps) {
 
   const [editingLangId, setEditingLangId] = useState<string | null>(null);
   const [editingLangForm, setEditingLangForm] = useState<Omit<LanguageItem, 'id'>>({ language: '', level: '' });
-
-  // Sync state with store data when modal opens
-  useEffect(() => {
-    setPersonalForm(data.personal);
-    setGoalsForm({
-      targetRoles: data.goals.targetRoles.join(', '),
-      salaryMin: data.goals.salaryMin,
-      salaryDesired: data.goals.salaryDesired,
-      period: data.goals.period,
-      hideSalaryOnPDF: data.goals.hideSalaryOnPDF || false,
-    });
-    setHeaderForm(data.header);
-    setSummaryText(data.summary);
-    
-    // Reset editing states
-    setEditingEduId(null);
-    setEditingCourseId(null);
-    setEditingExpId(null);
-    setEditingLangId(null);
-  }, [data, section]);
 
   if (!section) return null;
 
