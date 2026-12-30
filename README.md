@@ -16,7 +16,8 @@ Aplicação web completa e moderna para criação, edição e exportação de cu
   - Armazenamento em `data/resume.db` via `better-sqlite3`.
   - Salvamento automático de alterações em segundo plano.
 - **Autenticação e Multi-usuário:**
-  - Conta inicial de Administrador (`admin` / `admin`).
+  - Sem credenciais padrão fixas no código ou na interface.
+  - Bootstrap do administrador exclusivamente no servidor (via variáveis de ambiente no auto-deploy ou CLI local), sem expor rotas públicas de configuração inicial.
   - Criação de novas contas com currículo em branco para preenchimento.
 - **Privacidade e Proteção para o Git:**
   - Código-fonte 100% limpo, sem nenhum dado pessoal hardcoded.
@@ -65,13 +66,25 @@ start.bat
 
 ---
 
-## 🔐 Acesso ao Sistema
+## 🔐 Configuração Inicial do Administrador (Auto-deploy)
 
-- **Administrador Padrão:**
-  - **Usuário:** `admin`
-  - **Senha:** `admin`
+O sistema **não cria credenciais padrão fixas** e **não expõe nenhuma rota pública de configuração inicial na internet**.
+
+Para criar o primeiro administrador de forma segura em pipelines de **auto-deploy** ou em ambiente local:
+
+1. **Automático via variáveis de ambiente (recomendado para auto-deploy / CI/CD):**
+   Configure as variáveis secretas no provedor de deploy (nunca commite segredos no repositório):
+   - `ADMIN_EMAIL`: e-mail da conta administradora.
+   - `ADMIN_PASSWORD`: senha forte (mínimo de 12 caracteres, combinando letras com números ou símbolos).
+   Na inicialização, o servidor cria a conta de forma idempotente (e falha explicitamente caso a senha seja fraca ou previsível).
+2. **Sem variáveis de ambiente:**
+   - A aplicação inicia sem nenhuma conta administrativa pré-criada; usuários comuns continuam podendo se cadastrar normalmente.
+   - Se precisar criar um administrador localmente via terminal/CLI (sem abrir rota HTTP), execute:
+     ```bash
+     ADMIN_EMAIL="admin@exemplo.com" ADMIN_PASSWORD="SuaSenhaForte!123" npm run create-admin
+     ```
 - **Novo Usuário:**
-  - Clique na aba **"Cadastre-se"** na tela de login para criar uma conta do zero com um currículo em branco.
+  - Clique em **"Cadastre-se"** na tela de login para criar uma conta com currículo em branco.
 
 ---
 

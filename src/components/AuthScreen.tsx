@@ -35,8 +35,8 @@ export default function AuthScreen({ onSuccess }: AuthScreenProps) {
       }
 
       onSuccess(data);
-    } catch (err: any) {
-      setError(err.message || 'Erro de conexão com o servidor.');
+    } catch (err: unknown) {
+      setError(err instanceof Error ? err.message : 'Erro de conexão com o servidor.');
     } finally {
       setLoading(false);
     }
@@ -76,7 +76,7 @@ export default function AuthScreen({ onSuccess }: AuthScreenProps) {
               <input
                 type="text"
                 required
-                placeholder="ex: admin"
+                placeholder="seu@email.com"
                 className="w-full pl-10 pr-3 py-2.5 border border-gray-200 rounded-xl text-gray-900 placeholder-gray-400 bg-white focus:outline-none focus:ring-2 focus:ring-orange-500 focus:border-transparent transition-all"
                 value={email}
                 onChange={(e) => setEmail(e.target.value)}
@@ -133,17 +133,6 @@ export default function AuthScreen({ onSuccess }: AuthScreenProps) {
             {isLogin ? 'Não tem uma conta? Cadastre-se' : 'Já possui uma conta? Faça Login'}
           </button>
         </div>
-
-        {/* Admin Creds Hint */}
-        {isLogin && (
-          <div className="mt-6 bg-gray-50 border border-gray-200/60 p-4 rounded-xl text-center text-xs text-gray-500">
-            <span className="font-bold text-gray-700">Conta Admin Pronta:</span>
-            <div className="mt-1 flex justify-center gap-4">
-              <span>Usuário: <code className="bg-gray-100 px-1 py-0.5 rounded text-gray-800 font-mono">admin</code></span>
-              <span>Senha: <code className="bg-gray-100 px-1 py-0.5 rounded text-gray-800 font-mono">admin</code></span>
-            </div>
-          </div>
-        )}
 
       </div>
     </div>
