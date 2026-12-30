@@ -4,7 +4,12 @@ import React, { useState } from 'react';
 import { KeyRound, Mail, UserPlus, LogIn } from 'lucide-react';
 
 interface AuthScreenProps {
-  onSuccess: (user: { id: string; email: string; isAdmin: boolean }) => void;
+  onSuccess: (user: {
+    id: string;
+    email: string;
+    isAdmin: boolean;
+    aiTailoringEnabled?: boolean;
+  }) => void;
 }
 
 export default function AuthScreen({ onSuccess }: AuthScreenProps) {
