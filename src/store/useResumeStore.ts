@@ -1,5 +1,6 @@
 import { create } from 'zustand';
 import { persist } from 'zustand/middleware';
+import { generateId } from '../lib/id';
 import {
   ResumeData,
   HeaderData,
@@ -127,7 +128,7 @@ export const useResumeStore = create<ResumeState>()(
         ...state.data,
         education: [
           ...state.data.education,
-          { ...item, id: `edu-${Date.now()}` },
+          { ...item, id: generateId('edu') },
         ],
       },
     })),
@@ -157,7 +158,7 @@ export const useResumeStore = create<ResumeState>()(
         ...state.data,
         courses: [
           ...state.data.courses,
-          { ...item, id: `course-${Date.now()}` },
+          { ...item, id: generateId('course') },
         ],
       },
     })),
@@ -187,7 +188,7 @@ export const useResumeStore = create<ResumeState>()(
         ...state.data,
         experiences: [
           ...state.data.experiences,
-          { ...item, id: `exp-${Date.now()}` },
+          { ...item, id: generateId('exp') },
         ],
       },
     })),
@@ -217,7 +218,7 @@ export const useResumeStore = create<ResumeState>()(
         ...state.data,
         languages: [
           ...state.data.languages,
-          { ...item, id: `lang-${Date.now()}` },
+          { ...item, id: generateId('lang') },
         ],
       },
     })),

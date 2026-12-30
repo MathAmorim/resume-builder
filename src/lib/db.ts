@@ -3,6 +3,7 @@ import fs from 'fs';
 import path from 'path';
 import crypto from 'crypto';
 import { type ResumeData, DEFAULT_PHOTO } from '../types/resume';
+import { generateId } from './id';
 import {
   hashPassword,
   hashPasswordSync,
@@ -316,7 +317,7 @@ class SQLiteDatabase {
   async createUser(email: string, passwordHash: string): Promise<User> {
     const normalizedEmail = email.trim().toLowerCase();
     const user: User = {
-      id: `user-${Date.now()}-${crypto.randomBytes(4).toString('hex')}`,
+      id: generateId('user'),
       email: normalizedEmail,
       passwordHash,
       isAdmin: false,
@@ -329,7 +330,19 @@ class SQLiteDatabase {
         .prepare('INSERT INTO resumes (user_id, data) VALUES (?, ?)')
         .run(user.id, JSON.stringify(emptyResumeData()));
     });
-    create();
+    try {
+      create.immediate();
+    } catch (err: unknown) {
+      if (
+        typeof err === 'object' &&
+        err !== null &&
+        'code' in err &&
+        (err as { code?: string }).code === 'SQLITE_CONSTRAINT_UNIQUE'
+      ) {
+        throw new Error('EMAIL_ALREADY_EXISTS');
+      }
+      throw err;
+    }
     return user;
   }
 
