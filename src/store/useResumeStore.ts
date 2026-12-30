@@ -1,5 +1,4 @@
 import { create } from 'zustand';
-import { persist } from 'zustand/middleware';
 import { AutosaveController } from '../lib/autosave';
 import {
   ResumeData,
@@ -53,7 +52,7 @@ interface ResumeState {
   saveError: string | null;
   dataVersion: number;
   scheduleSave: () => void;
-  flushPendingSave: () => Promise<void>;
+  flushPendingSave: (keepalive?: boolean) => Promise<void>;
   retrySave: () => Promise<void>;
   resetForLogout: () => void;
   saveToServer: () => Promise<void>;
@@ -91,9 +90,7 @@ const initialMockData: ResumeData = {
   templateLanguage: 'pt',
 };
 
-export const useResumeStore = create<ResumeState>()(
-  persist(
-    (set) => ({
+export const useResumeStore = create<ResumeState>()((set) => ({
   data: initialMockData,
   
   updateHeader: (header) =>
@@ -314,8 +311,8 @@ export const useResumeStore = create<ResumeState>()(
     autosaveController.schedule(useResumeStore.getState().data);
   },
 
-  flushPendingSave: async () => {
-    await autosaveController.flush();
+  flushPendingSave: async (keepalive = false) => {
+    await autosaveController.flush(keepalive);
   },
 
   retrySave: async () => {
@@ -324,6 +321,12 @@ export const useResumeStore = create<ResumeState>()(
 
   resetForLogout: () => {
     autosaveController.cancelAndReset();
+    set({
+      data: initialMockData,
+      saveStatus: 'idle',
+      saveError: null,
+      dataVersion: 0,
+    });
     if (typeof window !== 'undefined') {
       try {
         window.localStorage.removeItem('resume-builder-storage');
@@ -331,33 +334,29 @@ export const useResumeStore = create<ResumeState>()(
         // Ignora indisponibilidade de localStorage
       }
     }
-    set({
-      data: initialMockData,
-      saveStatus: 'idle',
-      saveError: null,
-      dataVersion: 0,
-    });
   },
 
   saveToServer: async () => {
     autosaveController.schedule(useResumeStore.getState().data);
-    await autosaveController.flush();
+    await autosaveController.flush(false);
   },
-  }),
-  {
-    name: 'resume-builder-storage',
-    partialize: (state) => ({ data: state.data }),
-  }
-));
+}));
+
+export function hasPendingResumeSave(): boolean {
+  return autosaveController.hasPendingWork();
+}
 
 const autosaveController = new AutosaveController<ResumeData>({
   debounceMs: 600,
-  saveFn: async (snapshot, signal) => {
+  saveFn: async (snapshot, options) => {
+    const body = JSON.stringify(snapshot);
+    const useKeepalive = Boolean(options?.keepalive) && body.length <= 60_000;
     const res = await fetch('/api/resume', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify(snapshot),
-      signal,
+      body,
+      signal: useKeepalive ? undefined : options?.signal,
+      keepalive: useKeepalive,
     });
     if (!res.ok) {
       const errBody = await res.json().catch(() => null);

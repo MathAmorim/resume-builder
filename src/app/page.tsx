@@ -1,7 +1,7 @@
 'use client';
 
 import React, { useRef, useState } from 'react';
-import { useResumeStore } from '../store/useResumeStore';
+import { useResumeStore, hasPendingResumeSave } from '../store/useResumeStore';
 import {
   User,
   Target,
@@ -67,6 +67,8 @@ export default function Page() {
             hydratedDataRef.current = useResumeStore.getState().data;
             setResumeLoaded(true);
           }
+        } else {
+          resetForLogout();
         }
       } catch (err) {
         console.error('Falha na autenticação inicial:', err);
@@ -75,7 +77,7 @@ export default function Page() {
       }
     }
     checkAuth();
-  }, [setResumeData]);
+  }, [setResumeData, resetForLogout]);
 
   // 2. Zustand Store Subscriber for Debounced Serialized Auto-Saving
   React.useEffect(() => {
@@ -89,25 +91,35 @@ export default function Page() {
 
     const handleVisibilityOrExit = () => {
       if (document.visibilityState === 'hidden') {
-        void flushPendingSave();
+        void flushPendingSave(true);
       }
     };
     const handlePageHide = () => {
-      void flushPendingSave();
+      void flushPendingSave(true);
+    };
+    const handleBeforeUnload = (e: BeforeUnloadEvent) => {
+      if (hasPendingResumeSave()) {
+        e.preventDefault();
+      }
     };
 
     document.addEventListener('visibilitychange', handleVisibilityOrExit);
     window.addEventListener('pagehide', handlePageHide);
+    window.addEventListener('beforeunload', handleBeforeUnload);
 
     return () => {
       unsubscribe();
       document.removeEventListener('visibilitychange', handleVisibilityOrExit);
       window.removeEventListener('pagehide', handlePageHide);
+      window.removeEventListener('beforeunload', handleBeforeUnload);
     };
   }, [resumeLoaded, user, flushPendingSave]);
 
   // Handle successful login/signup from AuthScreen
   const handleAuthSuccess = async (userData: { id: string; email: string; isAdmin: boolean }) => {
+    resetForLogout();
+    hydratedDataRef.current = null;
+    setResumeLoaded(false);
     setUser(userData);
     setLoading(true);
     try {
@@ -125,14 +137,15 @@ export default function Page() {
     }
   };
 
-  // Handle Logout (cancels pending autosaves and clears local state/storage)
+  // Handle Logout (flushes pending save, then revokes session and clears store)
   const handleLogout = async () => {
-    resetForLogout();
-    hydratedDataRef.current = null;
-    setResumeLoaded(false);
+    await flushPendingSave(false);
     try {
       const res = await fetch('/api/auth/logout', { method: 'POST' });
       if (res.ok) {
+        resetForLogout();
+        hydratedDataRef.current = null;
+        setResumeLoaded(false);
         setUser(null);
       }
     } catch (err) {

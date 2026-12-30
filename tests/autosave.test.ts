@@ -98,12 +98,12 @@ test('cancelAndReset no logout cancela debounce pendente e ignora resposta em vo
 
   const controller = new AutosaveController<string>({
     debounceMs: 50,
-    saveFn: async (val, signal) => {
-      signal?.addEventListener('abort', () => {
+    saveFn: async (val, options) => {
+      options?.signal?.addEventListener('abort', () => {
         aborted = true;
       });
       await sleep(30);
-      if (!signal?.aborted) {
+      if (!options?.signal?.aborted) {
         persisted.push(val);
       }
     },
@@ -123,4 +123,24 @@ test('cancelAndReset no logout cancela debounce pendente e ignora resposta em vo
   await sleep(50);
   assert.equal(aborted, true);
   assert.deepEqual(persisted, []);
+});
+
+test('flush() aguarda requisição em voo e drena alterações pendentes até o fim', async () => {
+  const persisted: string[] = [];
+  const controller = new AutosaveController<string>({
+    debounceMs: 50,
+    saveFn: async (val) => {
+      await sleep(30);
+      persisted.push(val);
+    },
+  });
+
+  controller.schedule('p1');
+  const firstFlush = controller.flush();
+  controller.schedule('p2');
+  await firstFlush;
+  await controller.flush();
+
+  assert.deepEqual(persisted, ['p1', 'p2']);
+  assert.equal(controller.hasPendingWork(), false);
 });

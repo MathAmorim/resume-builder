@@ -1,14 +1,19 @@
 export type SaveStatus = 'idle' | 'saving' | 'saved' | 'error';
 
+export interface SaveFnOptions {
+  signal?: AbortSignal;
+  keepalive?: boolean;
+}
+
 export interface AutosaveOptions<T> {
   debounceMs?: number;
-  saveFn: (snapshot: T, signal?: AbortSignal) => Promise<void>;
+  saveFn: (snapshot: T, options?: SaveFnOptions) => Promise<void>;
   onStatusChange?: (status: SaveStatus, errorMessage: string | null) => void;
 }
 
 export class AutosaveController<T> {
   private readonly debounceMs: number;
-  private readonly saveFn: (snapshot: T, signal?: AbortSignal) => Promise<void>;
+  private readonly saveFn: (snapshot: T, options?: SaveFnOptions) => Promise<void>;
   private readonly onStatusChange?: (
     status: SaveStatus,
     errorMessage: string | null
@@ -16,6 +21,7 @@ export class AutosaveController<T> {
 
   private timer: ReturnType<typeof setTimeout> | null = null;
   private inFlight = false;
+  private activeDrainPromise: Promise<void> | null = null;
   private epoch = 0;
   private latestRevision = 0;
   private pendingSnapshot: { revision: number; data: T } | null = null;
@@ -38,6 +44,10 @@ export class AutosaveController<T> {
     return this.status;
   }
 
+  hasPendingWork(): boolean {
+    return this.inFlight || this.pendingSnapshot !== null || this.timer !== null;
+  }
+
   schedule(data: T): void {
     this.latestRevision += 1;
     this.pendingSnapshot = { revision: this.latestRevision, data };
@@ -49,7 +59,6 @@ export class AutosaveController<T> {
     }
 
     if (this.inFlight) {
-      // Será enviado assim que a requisição em andamento finalizar
       return;
     }
 
@@ -57,29 +66,34 @@ export class AutosaveController<T> {
     this.timer = setTimeout(() => {
       this.timer = null;
       if (this.epoch === scheduledEpoch) {
-        void this.drain();
+        void this.startDrain(false);
       }
     }, this.debounceMs);
   }
 
-  async flush(): Promise<void> {
+  async flush(keepalive = false): Promise<void> {
     if (this.timer) {
       clearTimeout(this.timer);
       this.timer = null;
     }
-    if (!this.inFlight && this.pendingSnapshot) {
-      await this.drain();
+    if (this.activeDrainPromise) {
+      await this.activeDrainPromise;
+    }
+    if (this.pendingSnapshot) {
+      await this.startDrain(keepalive);
     }
   }
 
   async retry(): Promise<void> {
-    if (this.inFlight) return;
+    if (this.activeDrainPromise) {
+      await this.activeDrainPromise;
+    }
     if (!this.pendingSnapshot && this.lastFailedSnapshot) {
       this.pendingSnapshot = this.lastFailedSnapshot;
       this.lastFailedSnapshot = null;
     }
     if (this.pendingSnapshot) {
-      await this.drain();
+      await this.startDrain(false);
     }
   }
 
@@ -96,12 +110,24 @@ export class AutosaveController<T> {
     this.pendingSnapshot = null;
     this.lastFailedSnapshot = null;
     this.inFlight = false;
+    this.activeDrainPromise = null;
     this.setStatus('idle', null);
   }
 
-  private async drain(): Promise<void> {
-    if (this.inFlight) return;
+  private startDrain(keepalive: boolean): Promise<void> {
+    if (this.activeDrainPromise) {
+      return this.activeDrainPromise;
+    }
+    const promise = this.drain(keepalive).finally(() => {
+      if (this.activeDrainPromise === promise) {
+        this.activeDrainPromise = null;
+      }
+    });
+    this.activeDrainPromise = promise;
+    return promise;
+  }
 
+  private async drain(keepalive: boolean): Promise<void> {
     while (this.pendingSnapshot) {
       const currentEpoch = this.epoch;
       const batch = this.pendingSnapshot;
@@ -113,10 +139,12 @@ export class AutosaveController<T> {
       this.activeAbortController = controller;
 
       try {
-        await this.saveFn(batch.data, controller.signal);
+        await this.saveFn(batch.data, {
+          signal: controller.signal,
+          keepalive,
+        });
 
         if (this.epoch !== currentEpoch) {
-          // Sessão foi encerrada/trocada enquanto salvava: descartar resultado
           return;
         }
 
