@@ -2,12 +2,18 @@ import Database from 'better-sqlite3';
 import fs from 'fs';
 import path from 'path';
 import crypto from 'crypto';
-import { ResumeData, DEFAULT_PHOTO } from '../types/resume';
+import { type ResumeData, DEFAULT_PHOTO } from '../types/resume';
 
 // Arquivos locais de dados (ignorados pelo Git via .gitignore)
-const DATA_DIR = path.join(process.cwd(), 'data');
-const SQLITE_FILE = path.join(DATA_DIR, 'resume.db');
+const DEFAULT_DATA_DIR = path.join(process.cwd(), 'data');
 const LEGACY_JSON_FILE = path.join(process.cwd(), 'database.json');
+
+function resolveSqliteFile(): string {
+  if (process.env.RESUME_DB_PATH) {
+    return path.resolve(process.env.RESUME_DB_PATH);
+  }
+  return path.join(DEFAULT_DATA_DIR, 'resume.db');
+}
 
 
 export interface User {
@@ -62,12 +68,19 @@ const rowToUser = (row: UserRow): User => ({
 
 class SQLiteDatabase {
   private conn: Database.Database | null = null;
+  private connPath: string | null = null;
 
   private get db(): Database.Database {
-    if (this.conn) return this.conn;
+    const sqliteFile = resolveSqliteFile();
+    if (this.conn && this.connPath === sqliteFile) return this.conn;
 
-    fs.mkdirSync(DATA_DIR, { recursive: true });
-    const conn = new Database(SQLITE_FILE);
+    if (this.conn) {
+      this.conn.close();
+      this.conn = null;
+    }
+
+    fs.mkdirSync(path.dirname(sqliteFile), { recursive: true });
+    const conn = new Database(sqliteFile);
     conn.pragma('journal_mode = WAL');
     conn.pragma('foreign_keys = ON');
 
@@ -86,11 +99,31 @@ class SQLiteDatabase {
         updated_at DATETIME DEFAULT CURRENT_TIMESTAMP,
         FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE
       );
+
+      CREATE TABLE IF NOT EXISTS sessions (
+        token_hash TEXT PRIMARY KEY,
+        user_id TEXT NOT NULL,
+        expires_at INTEGER NOT NULL,
+        created_at DATETIME DEFAULT CURRENT_TIMESTAMP,
+        FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE
+      );
+
+      CREATE INDEX IF NOT EXISTS idx_sessions_user_id ON sessions(user_id);
+      CREATE INDEX IF NOT EXISTS idx_sessions_expires_at ON sessions(expires_at);
     `);
 
     this.conn = conn;
+    this.connPath = sqliteFile;
     this.seed(conn);
     return conn;
+  }
+
+  close(): void {
+    if (this.conn) {
+      this.conn.close();
+      this.conn = null;
+      this.connPath = null;
+    }
   }
 
   // Popula o banco apenas na primeira execução (banco vazio)
@@ -148,7 +181,7 @@ class SQLiteDatabase {
 
   async createUser(email: string, passwordHash: string): Promise<User> {
     const user: User = {
-      id: `user-${Date.now()}`,
+      id: `user-${Date.now()}-${crypto.randomBytes(4).toString('hex')}`,
       email,
       passwordHash,
       isAdmin: false,
@@ -163,6 +196,45 @@ class SQLiteDatabase {
     });
     create();
     return user;
+  }
+
+  // Sessions API
+  async createSession(tokenHash: string, userId: string, expiresAt: number): Promise<void> {
+    this.db
+      .prepare('INSERT INTO sessions (token_hash, user_id, expires_at) VALUES (?, ?, ?)')
+      .run(tokenHash, userId, expiresAt);
+  }
+
+  async findUserBySessionTokenHash(tokenHash: string, now = Date.now()): Promise<User | null> {
+    const row = this.db
+      .prepare(
+        `SELECT u.id, u.email, u.password_hash, u.is_admin, s.expires_at
+         FROM sessions s
+         INNER JOIN users u ON u.id = s.user_id
+         WHERE s.token_hash = ?`
+      )
+      .get(tokenHash) as (UserRow & { expires_at: number }) | undefined;
+
+    if (!row) return null;
+
+    if (row.expires_at <= now) {
+      this.db.prepare('DELETE FROM sessions WHERE token_hash = ?').run(tokenHash);
+      return null;
+    }
+
+    return rowToUser(row);
+  }
+
+  async deleteSession(tokenHash: string): Promise<void> {
+    this.db.prepare('DELETE FROM sessions WHERE token_hash = ?').run(tokenHash);
+  }
+
+  async deleteSessionsByUserId(userId: string): Promise<void> {
+    this.db.prepare('DELETE FROM sessions WHERE user_id = ?').run(userId);
+  }
+
+  async deleteExpiredSessions(now = Date.now()): Promise<void> {
+    this.db.prepare('DELETE FROM sessions WHERE expires_at <= ?').run(now);
   }
 
   // Resume CRUD API
