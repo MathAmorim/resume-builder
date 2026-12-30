@@ -8,6 +8,7 @@ import {
   listAvailableProviders,
   tailorResumeWithAI,
 } from '../../../../lib/ai-tailor';
+import { isAiTailoringEnabled } from '../../../../lib/features';
 
 const MAX_TAILOR_BODY_BYTES = 32_768; // 32 KiB
 
@@ -21,7 +22,18 @@ const aiTailorIpLimiter = new RateLimiter({
   windowMs: 60 * 60 * 1000, // 20 requests/hour per IP (prevents multi-account rotation abuse)
 });
 
+function disabledResponse() {
+  return NextResponse.json(
+    { error: 'Recurso de personalização com IA está desativado neste ambiente.' },
+    { status: 404 }
+  );
+}
+
 export async function GET() {
+  if (!isAiTailoringEnabled()) {
+    return disabledResponse();
+  }
+
   try {
     const user = await getAuthenticatedUser();
     if (!user) {
@@ -41,6 +53,10 @@ export async function GET() {
 }
 
 export async function POST(req: NextRequest) {
+  if (!isAiTailoringEnabled()) {
+    return disabledResponse();
+  }
+
   try {
     const user = await getAuthenticatedUser();
     if (!user) {

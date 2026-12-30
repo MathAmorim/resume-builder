@@ -6,6 +6,7 @@ import {
   validateSignupPassword,
 } from '../../../../lib/auth-validation';
 import { getClientIp, signupIpLimiter } from '../../../../lib/rate-limit';
+import { isAiTailoringEnabled } from '../../../../lib/features';
 
 export async function POST(req: NextRequest) {
   try {
@@ -51,16 +52,13 @@ export async function POST(req: NextRequest) {
         id: user.id,
         email: user.email,
         isAdmin: user.isAdmin,
+        aiTailoringEnabled: isAiTailoringEnabled(),
       },
       { status: 201 }
     );
   } catch (error: unknown) {
     const isDuplicate =
-      (error instanceof Error && error.message === 'EMAIL_ALREADY_EXISTS') ||
-      (typeof error === 'object' &&
-        error !== null &&
-        'code' in error &&
-        (error as { code?: string }).code === 'SQLITE_CONSTRAINT_UNIQUE');
+      error instanceof Error && error.message === 'EMAIL_ALREADY_EXISTS';
     if (isDuplicate) {
       return NextResponse.json(
         { error: 'Não foi possível concluir o cadastro com os dados informados.' },

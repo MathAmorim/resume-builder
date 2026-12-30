@@ -44,6 +44,7 @@ export default function Page() {
   
   // Auth state
   const [user, setUser] = useState<{ id: string; email: string; isAdmin: boolean } | null>(null);
+  const [aiTailoringEnabled, setAiTailoringEnabled] = useState(false);
   const [loading, setLoading] = useState(true);
   const [resumeLoaded, setResumeLoaded] = useState(false);
   const hydratedDataRef = useRef<typeof data | null>(null);
@@ -62,6 +63,7 @@ export default function Page() {
         if (res.ok) {
           const userData = await res.json();
           setUser(userData);
+          setAiTailoringEnabled(Boolean(userData.aiTailoringEnabled));
           
           // Load their specific resume
           const resumeRes = await fetch('/api/resume');
@@ -72,6 +74,7 @@ export default function Page() {
             setResumeLoaded(true);
           }
         } else {
+          setAiTailoringEnabled(false);
           resetForLogout();
         }
       } catch (err) {
@@ -120,11 +123,17 @@ export default function Page() {
   }, [resumeLoaded, user, flushPendingSave]);
 
   // Handle successful login/signup from AuthScreen
-  const handleAuthSuccess = async (userData: { id: string; email: string; isAdmin: boolean }) => {
+  const handleAuthSuccess = async (userData: {
+    id: string;
+    email: string;
+    isAdmin: boolean;
+    aiTailoringEnabled?: boolean;
+  }) => {
     resetForLogout();
     hydratedDataRef.current = null;
     setResumeLoaded(false);
     setUser(userData);
+    setAiTailoringEnabled(Boolean(userData.aiTailoringEnabled));
     setLoading(true);
     try {
       const resumeRes = await fetch('/api/resume');
@@ -150,6 +159,8 @@ export default function Page() {
         resetForLogout();
         hydratedDataRef.current = null;
         setResumeLoaded(false);
+        setAiTailoringEnabled(false);
+        setIsAiModalOpen(false);
         setUser(null);
       }
     } catch (err) {
@@ -271,13 +282,15 @@ export default function Page() {
           
           {/* Action Buttons Float Top Right */}
           <div className="md:absolute md:top-2 md:right-0 flex flex-wrap justify-center gap-3 mt-6 md:mt-0">
-            <button
-              onClick={() => setIsAiModalOpen(true)}
-              className="flex flex-col items-center justify-center w-24 h-24 border border-orange-300 bg-orange-50/40 rounded-lg hover:bg-orange-50 transition-colors group cursor-pointer"
-            >
-              <Sparkles className="w-6 h-6 text-orange-500 group-hover:text-orange-600 mb-2" />
-              <span className="text-[11px] text-orange-700 font-semibold leading-tight">Personalizar<br />com IA</span>
-            </button>
+            {aiTailoringEnabled && (
+              <button
+                onClick={() => setIsAiModalOpen(true)}
+                className="flex flex-col items-center justify-center w-24 h-24 border border-orange-300 bg-orange-50/40 rounded-lg hover:bg-orange-50 transition-colors group cursor-pointer"
+              >
+                <Sparkles className="w-6 h-6 text-orange-500 group-hover:text-orange-600 mb-2" />
+                <span className="text-[11px] text-orange-700 font-semibold leading-tight">Personalizar<br />com IA</span>
+              </button>
+            )}
             <button
               onClick={() => setIsHistoryOpen(true)}
               className="flex flex-col items-center justify-center w-24 h-24 border border-gray-300 rounded-lg hover:bg-gray-50 transition-colors group cursor-pointer"
@@ -694,7 +707,7 @@ export default function Page() {
         />
       )}
 
-      {isAiModalOpen && (
+      {aiTailoringEnabled && isAiModalOpen && (
         <AiTailorModal
           currentResume={data}
           onApply={(updated) => {

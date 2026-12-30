@@ -7,6 +7,7 @@ import {
 } from '../../../../lib/db';
 import { createSessionCookie } from '../../../../lib/session-cookies';
 import { validateLoginInput } from '../../../../lib/auth-validation';
+import { isAiTailoringEnabled } from '../../../../lib/features';
 import {
   getClientIp,
   loginIpLimiter,
@@ -87,6 +88,7 @@ export async function POST(req: NextRequest) {
       id: user.id,
       email: user.email,
       isAdmin: user.isAdmin,
+      aiTailoringEnabled: isAiTailoringEnabled(),
     });
   } catch (error: unknown) {
     console.error('Erro em POST /api/auth/login:', error);

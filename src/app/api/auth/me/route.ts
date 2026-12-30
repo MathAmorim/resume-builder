@@ -1,5 +1,6 @@
 import { NextResponse } from 'next/server';
 import { getAuthenticatedUser } from '../../../../lib/session-cookies';
+import { isAiTailoringEnabled } from '../../../../lib/features';
 
 export async function GET() {
   try {
@@ -13,6 +14,7 @@ export async function GET() {
       id: user.id,
       email: user.email,
       isAdmin: user.isAdmin,
+      aiTailoringEnabled: isAiTailoringEnabled(),
     });
   } catch (error: unknown) {
     console.error('Erro em GET /api/auth/me:', error);
