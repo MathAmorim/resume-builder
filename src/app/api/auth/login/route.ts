@@ -4,28 +4,61 @@ import {
   hashPassword,
   verifyPassword,
   verifyDummyPassword,
-  MAX_PASSWORD_LENGTH,
 } from '../../../../lib/db';
 import { createSessionCookie } from '../../../../lib/session-cookies';
+import { validateLoginInput } from '../../../../lib/auth-validation';
+import {
+  getClientIp,
+  loginIpLimiter,
+  loginIpAccountLimiter,
+  loginGlobalAccountLimiter,
+} from '../../../../lib/rate-limit';
 
 export async function POST(req: NextRequest) {
   try {
-    const { email, password } = await req.json();
-
-    if (
-      typeof email !== 'string' ||
-      typeof password !== 'string' ||
-      !email.trim() ||
-      !password ||
-      password.length > MAX_PASSWORD_LENGTH
-    ) {
+    const clientIp = getClientIp(req.headers);
+    const ipLimit = loginIpLimiter.check(`login:ip:${clientIp}`);
+    if (!ipLimit.allowed) {
       return NextResponse.json(
-        { error: 'E-mail e senha são obrigatórios' },
-        { status: 400 }
+        { error: 'Muitas tentativas de login. Tente novamente mais tarde.' },
+        {
+          status: 429,
+          headers: { 'Retry-After': String(ipLimit.retryAfterSeconds) },
+        }
       );
     }
 
-    const user = await db.findUserByEmail(email.trim());
+    const body = await req.json().catch(() => null);
+    const parsed = validateLoginInput(body?.email, body?.password);
+    if (!parsed.ok) {
+      return NextResponse.json({ error: parsed.error }, { status: 400 });
+    }
+
+    const { email, password } = parsed.value;
+    const ipAccountKey = `login:ip-acct:${clientIp}:${email}`;
+    const ipAccountLimit = loginIpAccountLimiter.check(ipAccountKey);
+    if (!ipAccountLimit.allowed) {
+      return NextResponse.json(
+        { error: 'Muitas tentativas de login. Tente novamente mais tarde.' },
+        {
+          status: 429,
+          headers: { 'Retry-After': String(ipAccountLimit.retryAfterSeconds) },
+        }
+      );
+    }
+
+    const globalAccountLimit = loginGlobalAccountLimiter.check(`login:acct:${email}`);
+    if (!globalAccountLimit.allowed) {
+      return NextResponse.json(
+        { error: 'Muitas tentativas de login. Tente novamente mais tarde.' },
+        {
+          status: 429,
+          headers: { 'Retry-After': String(globalAccountLimit.retryAfterSeconds) },
+        }
+      );
+    }
+
+    const user = await db.findUserByEmail(email);
     if (!user) {
       await verifyDummyPassword(password);
       return NextResponse.json(
@@ -41,6 +74,8 @@ export async function POST(req: NextRequest) {
         { status: 401 }
       );
     }
+
+    loginIpAccountLimiter.reset(ipAccountKey);
 
     if (verification.needsRehash) {
       await db.updateUserPasswordHash(user.id, await hashPassword(password));
