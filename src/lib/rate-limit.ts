@@ -85,11 +85,22 @@ export class RateLimiter {
   }
 }
 
-export function getClientIp(headers: Headers): string {
+export function getClientIp(
+  headers: Headers,
+  trustProxy = process.env.TRUST_PROXY === 'true' || Boolean(process.env.K_SERVICE)
+): string {
+  if (!trustProxy) {
+    return 'direct';
+  }
   const forwarded = headers.get('x-forwarded-for');
   if (forwarded) {
-    const first = forwarded.split(',')[0]?.trim();
-    if (first) return first.slice(0, 64);
+    // Em proxies confiáveis (como Cloud Run / GFE), o IP real do cliente é anexado à direita
+    const parts = forwarded
+      .split(',')
+      .map((p) => p.trim())
+      .filter(Boolean);
+    const rightmost = parts[parts.length - 1];
+    if (rightmost) return rightmost.slice(0, 64);
   }
   const realIp = headers.get('x-real-ip')?.trim();
   if (realIp) return realIp.slice(0, 64);
@@ -97,12 +108,17 @@ export function getClientIp(headers: Headers): string {
 }
 
 export const loginIpLimiter = new RateLimiter({
-  maxRequests: 20,
+  maxRequests: 25,
   windowMs: 15 * 60 * 1000,
 });
 
-export const loginAccountLimiter = new RateLimiter({
+export const loginIpAccountLimiter = new RateLimiter({
   maxRequests: 10,
+  windowMs: 15 * 60 * 1000,
+});
+
+export const loginGlobalAccountLimiter = new RateLimiter({
+  maxRequests: 40,
   windowMs: 15 * 60 * 1000,
 });
 

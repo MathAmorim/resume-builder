@@ -55,6 +55,18 @@ export async function POST(req: NextRequest) {
       { status: 201 }
     );
   } catch (error: unknown) {
+    const isDuplicate =
+      (error instanceof Error && error.message === 'EMAIL_ALREADY_EXISTS') ||
+      (typeof error === 'object' &&
+        error !== null &&
+        'code' in error &&
+        (error as { code?: string }).code === 'SQLITE_CONSTRAINT_UNIQUE');
+    if (isDuplicate) {
+      return NextResponse.json(
+        { error: 'Não foi possível concluir o cadastro com os dados informados.' },
+        { status: 409 }
+      );
+    }
     console.error('Erro em POST /api/auth/signup:', error);
     return NextResponse.json(
       { error: 'Erro interno no servidor' },

@@ -10,7 +10,8 @@ import { validateLoginInput } from '../../../../lib/auth-validation';
 import {
   getClientIp,
   loginIpLimiter,
-  loginAccountLimiter,
+  loginIpAccountLimiter,
+  loginGlobalAccountLimiter,
 } from '../../../../lib/rate-limit';
 
 export async function POST(req: NextRequest) {
@@ -34,14 +35,25 @@ export async function POST(req: NextRequest) {
     }
 
     const { email, password } = parsed.value;
-    const accountKey = `login:acct:${email}`;
-    const accountLimit = loginAccountLimiter.check(accountKey);
-    if (!accountLimit.allowed) {
+    const ipAccountKey = `login:ip-acct:${clientIp}:${email}`;
+    const ipAccountLimit = loginIpAccountLimiter.check(ipAccountKey);
+    if (!ipAccountLimit.allowed) {
       return NextResponse.json(
         { error: 'Muitas tentativas de login. Tente novamente mais tarde.' },
         {
           status: 429,
-          headers: { 'Retry-After': String(accountLimit.retryAfterSeconds) },
+          headers: { 'Retry-After': String(ipAccountLimit.retryAfterSeconds) },
+        }
+      );
+    }
+
+    const globalAccountLimit = loginGlobalAccountLimiter.check(`login:acct:${email}`);
+    if (!globalAccountLimit.allowed) {
+      return NextResponse.json(
+        { error: 'Muitas tentativas de login. Tente novamente mais tarde.' },
+        {
+          status: 429,
+          headers: { 'Retry-After': String(globalAccountLimit.retryAfterSeconds) },
         }
       );
     }
@@ -63,7 +75,7 @@ export async function POST(req: NextRequest) {
       );
     }
 
-    loginAccountLimiter.reset(accountKey);
+    loginIpAccountLimiter.reset(ipAccountKey);
 
     if (verification.needsRehash) {
       await db.updateUserPasswordHash(user.id, await hashPassword(password));

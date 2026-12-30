@@ -64,12 +64,13 @@ test('RateLimiter limita tentativas repetidas, retorna retryAfterSeconds e liber
   assert.ok(limiter.size <= 5);
 });
 
-test('getClientIp extrai IP do x-forwarded-for limitando tamanho', () => {
-  const h1 = new Headers({ 'x-forwarded-for': '203.0.113.10, 10.0.0.1' });
-  assert.equal(getClientIp(h1), '203.0.113.10');
+test('getClientIp ignora headers sem TRUST_PROXY e usa o hop mais à direita quando atrás de proxy confiável', () => {
+  const h1 = new Headers({ 'x-forwarded-for': '1.2.3.4, 203.0.113.10' });
+  assert.equal(getClientIp(h1, false), 'direct');
+  assert.equal(getClientIp(h1, true), '203.0.113.10');
 
   const h2 = new Headers({ 'x-real-ip': '198.51.100.2' });
-  assert.equal(getClientIp(h2), '198.51.100.2');
+  assert.equal(getClientIp(h2, true), '198.51.100.2');
 
-  assert.equal(getClientIp(new Headers()), 'unknown');
+  assert.equal(getClientIp(new Headers(), true), 'unknown');
 });
