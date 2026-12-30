@@ -51,5 +51,5 @@ try {
   console.error(`Falha ao criar administrador: ${message}`);
   process.exit(1);
 } finally {
-  db.close();
+  await db.close();
 }

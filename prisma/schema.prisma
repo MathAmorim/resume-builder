@@ -1,0 +1,71 @@
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}
+
+model User {
+  id           String   @id
+  email        String   @unique
+  passwordHash String   @map("password_hash")
+  isAdmin      Boolean  @default(false) @map("is_admin")
+  createdAt    DateTime @default(now()) @map("created_at")
+  updatedAt    DateTime @updatedAt @map("updated_at")
+
+  sessions Session[]
+  resumes  Resume[]
+
+  @@map("users")
+}
+
+model Session {
+  tokenHash String   @id @map("token_hash")
+  userId    String   @map("user_id")
+  expiresAt DateTime @map("expires_at")
+  createdAt DateTime @default(now()) @map("created_at")
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([userId])
+  @@index([expiresAt])
+  @@map("sessions")
+}
+
+model Resume {
+  id              String   @id
+  userId          String   @map("user_id")
+  title           String   @default("Meu Currículo")
+  targetRole      String   @default("") @map("target_role")
+  slug            String?  @unique
+  isPublic        Boolean  @default(false) @map("is_public")
+  hideContactInfo Boolean  @default(true) @map("hide_contact_info")
+  data            Json
+  createdAt       DateTime @default(now()) @map("created_at")
+  updatedAt       DateTime @updatedAt @map("updated_at")
+
+  user     User            @relation(fields: [userId], references: [id], onDelete: Cascade)
+  versions ResumeVersion[]
+
+  @@index([userId, updatedAt(sort: Desc)])
+  @@map("resumes")
+}
+
+model ResumeVersion {
+  id        String   @id
+  seq       Int      @default(autoincrement())
+  resumeId  String   @map("resume_id")
+  userId    String   @map("user_id")
+  message   String   @default("")
+  source    String   @default("manual")
+  data      Json
+  createdAt DateTime @default(now()) @map("created_at")
+
+  resume Resume @relation(fields: [resumeId], references: [id], onDelete: Cascade)
+
+  @@index([resumeId, seq(sort: Desc)])
+  @@index([userId, seq(sort: Desc)])
+  @@map("resume_versions")
+}

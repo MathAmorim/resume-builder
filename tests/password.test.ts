@@ -1,9 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import crypto from 'node:crypto';
-import fs from 'node:fs';
-import os from 'node:os';
-import path from 'node:path';
 import {
   db,
   hashPassword,
@@ -12,17 +9,7 @@ import {
   isModernPasswordHash,
   MAX_PASSWORD_LENGTH,
 } from '../src/lib/db';
-
-function setupTempDb() {
-  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'resume-password-test-'));
-  process.env.RESUME_DB_PATH = path.join(dir, 'test.db');
-  db.close();
-  return () => {
-    db.close();
-    delete process.env.RESUME_DB_PATH;
-    fs.rmSync(dir, { recursive: true, force: true });
-  };
-}
+import { setupTestDb } from './test-db';
 
 test('hashPassword usa scrypt assíncrono com parâmetros serializados e salt único', async () => {
   const hashA = await hashPassword('MinhaSenhaSecreta!123');
@@ -44,7 +31,7 @@ test('hashPassword usa scrypt assíncrono com parâmetros serializados e salt ú
 });
 
 test('verifyPassword suporta hash SHA-256 legado e sinaliza migração transparente', async () => {
-  const cleanup = setupTempDb();
+  const cleanup = await setupTestDb();
   try {
     const legacyHash = crypto.createHash('sha256').update('SenhaLegada99').digest('hex');
     const user = await db.createUser('legado@example.com', legacyHash);
@@ -66,7 +53,7 @@ test('verifyPassword suporta hash SHA-256 legado e sinaliza migração transpare
       needsRehash: false,
     });
   } finally {
-    cleanup();
+    await cleanup();
   }
 });
 

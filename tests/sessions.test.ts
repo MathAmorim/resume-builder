@@ -1,8 +1,5 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import fs from 'node:fs';
-import os from 'node:os';
-import path from 'node:path';
 import { db, emptyResumeData, hashPassword } from '../src/lib/db';
 import {
   createSessionForUser,
@@ -11,32 +8,22 @@ import {
   resolveSessionUser,
   revokeSessionToken,
 } from '../src/lib/session';
-
-function setupTempDb() {
-  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'resume-sessions-test-'));
-  process.env.RESUME_DB_PATH = path.join(dir, 'test.db');
-  db.close();
-  return () => {
-    db.close();
-    delete process.env.RESUME_DB_PATH;
-    fs.rmSync(dir, { recursive: true, force: true });
-  };
-}
+import { setupTestDb } from './test-db';
 
 test('sessão ausente ou ID de usuário forjado é rejeitado', async () => {
-  const cleanup = setupTempDb();
+  const cleanup = await setupTestDb();
   try {
     assert.equal(await resolveSessionUser(undefined), null);
     assert.equal(await resolveSessionUser(''), null);
     assert.equal(await resolveSessionUser('user-admin'), null);
     assert.equal(await resolveSessionUser('token-invalido-123456789012345678901234567890'), null);
   } finally {
-    cleanup();
+    await cleanup();
   }
 });
 
 test('sessão válida autentica o usuário dono e isola currículos entre contas', async () => {
-  const cleanup = setupTempDb();
+  const cleanup = await setupTestDb();
   try {
     const alice = await db.createUser('alice@example.com', await hashPassword('senha-alice'));
     const bob = await db.createUser('bob@example.com', await hashPassword('senha-bob'));
@@ -65,12 +52,12 @@ test('sessão válida autentica o usuário dono e isola currículos entre contas
     const fetchedBobResume = await db.getResume(resolvedBob!.id);
     assert.equal(fetchedBobResume?.header.name, 'Bob Souza');
   } finally {
-    cleanup();
+    await cleanup();
   }
 });
 
 test('sessão expirada é rejeitada e removida', async () => {
-  const cleanup = setupTempDb();
+  const cleanup = await setupTestDb();
   try {
     const user = await db.createUser('exp@example.com', await hashPassword('senha-exp'));
     const now = Date.now();
@@ -80,12 +67,12 @@ test('sessão expirada é rejeitada e removida', async () => {
     assert.equal(await resolveSessionUser(token, now + 61_000), null);
     assert.equal(await resolveSessionUser(token, now + 10_000), null);
   } finally {
-    cleanup();
+    await cleanup();
   }
 });
 
 test('logout e revogação global invalidam sessões e impedem reutilização', async () => {
-  const cleanup = setupTempDb();
+  const cleanup = await setupTestDb();
   try {
     const user = await db.createUser('logout@example.com', await hashPassword('senha-logout'));
     const s1 = await createSessionForUser(user.id);
@@ -99,7 +86,7 @@ test('logout e revogação global invalidam sessões e impedem reutilização', 
     await db.deleteSessionsByUserId(user.id);
     assert.equal(await resolveSessionUser(s2.token), null);
   } finally {
-    cleanup();
+    await cleanup();
   }
 });
 
