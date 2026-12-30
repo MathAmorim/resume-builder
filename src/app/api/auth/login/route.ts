@@ -1,24 +1,41 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { cookies } from 'next/headers';
-import { db, hashPassword, verifyPassword } from '../../../../lib/db';
+import {
+  db,
+  hashPassword,
+  verifyPassword,
+  verifyDummyPassword,
+  MAX_PASSWORD_LENGTH,
+} from '../../../../lib/db';
 
 export async function POST(req: NextRequest) {
   try {
     const { email, password } = await req.json();
 
-    if (!email || !password) {
+    if (
+      typeof email !== 'string' ||
+      typeof password !== 'string' ||
+      !email.trim() ||
+      !password ||
+      password.length > MAX_PASSWORD_LENGTH
+    ) {
       return NextResponse.json(
         { error: 'E-mail e senha são obrigatórios' },
         { status: 400 }
       );
     }
 
-    const user = await db.findUserByEmail(email);
-    const verification = user
-      ? verifyPassword(password, user.passwordHash)
-      : { valid: false, needsRehash: false };
+    const user = await db.findUserByEmail(email.trim());
+    if (!user) {
+      await verifyDummyPassword(password);
+      return NextResponse.json(
+        { error: 'Credenciais inválidas' },
+        { status: 401 }
+      );
+    }
 
-    if (!user || !verification.valid) {
+    const verification = await verifyPassword(password, user.passwordHash);
+    if (!verification.valid) {
       return NextResponse.json(
         { error: 'Credenciais inválidas' },
         { status: 401 }
@@ -26,7 +43,7 @@ export async function POST(req: NextRequest) {
     }
 
     if (verification.needsRehash) {
-      await db.updateUserPasswordHash(user.id, hashPassword(password));
+      await db.updateUserPasswordHash(user.id, await hashPassword(password));
     }
 
     const cookieStore = await cookies();
@@ -43,9 +60,10 @@ export async function POST(req: NextRequest) {
       email: user.email,
       isAdmin: user.isAdmin,
     });
-  } catch (error: any) {
+  } catch (error: unknown) {
+    console.error('Erro em POST /api/auth/login:', error);
     return NextResponse.json(
-      { error: error.message || 'Erro interno no servidor' },
+      { error: 'Erro interno no servidor' },
       { status: 500 }
     );
   }

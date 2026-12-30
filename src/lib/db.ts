@@ -3,9 +3,25 @@ import fs from 'fs';
 import path from 'path';
 import crypto from 'crypto';
 import { type ResumeData, DEFAULT_PHOTO } from '../types/resume';
-import { hashPassword, verifyPassword, isModernPasswordHash } from './password';
+import {
+  hashPassword,
+  hashPasswordSync,
+  verifyPassword,
+  verifyDummyPassword,
+  isModernPasswordHash,
+  MIN_PASSWORD_LENGTH,
+  MAX_PASSWORD_LENGTH,
+} from './password';
 
-export { hashPassword, verifyPassword, isModernPasswordHash };
+export {
+  hashPassword,
+  hashPasswordSync,
+  verifyPassword,
+  verifyDummyPassword,
+  isModernPasswordHash,
+  MIN_PASSWORD_LENGTH,
+  MAX_PASSWORD_LENGTH,
+};
 
 // Arquivos locais de dados (ignorados pelo Git via .gitignore)
 const DEFAULT_DATA_DIR = path.join(process.cwd(), 'data');
@@ -150,7 +166,7 @@ class SQLiteDatabase {
 
     // Banco novo: conta admin com currículo em branco
     const seedAdmin = conn.transaction(() => {
-      insertUser.run('user-admin', 'admin', hashPassword('admin'), 1);
+      insertUser.run('user-admin', 'admin', hashPasswordSync('admin'), 1);
       insertResume.run('user-admin', JSON.stringify(emptyResumeData()));
     });
     seedAdmin();
