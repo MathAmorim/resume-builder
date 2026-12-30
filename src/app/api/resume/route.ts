@@ -1,19 +1,15 @@
 import { NextRequest, NextResponse } from 'next/server';
-import { cookies } from 'next/headers';
 import { db } from '../../../lib/db';
+import { getAuthenticatedUser } from '../../../lib/session-cookies';
 
 export async function GET() {
   try {
-    const cookieStore = await cookies();
-    const userIdCookie = cookieStore.get('userId');
-    
-    if (!userIdCookie || !userIdCookie.value) {
+    const user = await getAuthenticatedUser();
+    if (!user) {
       return NextResponse.json({ error: 'Não autenticado' }, { status: 401 });
     }
 
-    const userId = userIdCookie.value;
-    const resume = await db.getResume(userId);
-    
+    const resume = await db.getResume(user.id);
     if (!resume) {
       return NextResponse.json({ error: 'Currículo não encontrado' }, { status: 404 });
     }
@@ -29,18 +25,14 @@ export async function GET() {
 
 export async function POST(req: NextRequest) {
   try {
-    const cookieStore = await cookies();
-    const userIdCookie = cookieStore.get('userId');
-    
-    if (!userIdCookie || !userIdCookie.value) {
+    const user = await getAuthenticatedUser();
+    if (!user) {
       return NextResponse.json({ error: 'Não autenticado' }, { status: 401 });
     }
 
-    const userId = userIdCookie.value;
     const resumeData = await req.json();
-    
-    await db.updateResume(userId, resumeData);
-    
+    await db.updateResume(user.id, resumeData);
+
     return NextResponse.json({ success: true });
   } catch (error: any) {
     return NextResponse.json(

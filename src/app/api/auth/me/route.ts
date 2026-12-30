@@ -1,21 +1,12 @@
 import { NextResponse } from 'next/server';
-import { cookies } from 'next/headers';
-import { db } from '../../../../lib/db';
+import { getAuthenticatedUser } from '../../../../lib/session-cookies';
 
 export async function GET() {
   try {
-    const cookieStore = await cookies();
-    const userIdCookie = cookieStore.get('userId');
-    
-    if (!userIdCookie || !userIdCookie.value) {
-      return NextResponse.json({ error: 'Não autenticado' }, { status: 401 });
-    }
-
-    const userId = userIdCookie.value;
-    const user = await db.findUserById(userId);
+    const user = await getAuthenticatedUser();
 
     if (!user) {
-      return NextResponse.json({ error: 'Usuário não encontrado' }, { status: 404 });
+      return NextResponse.json({ error: 'Não autenticado' }, { status: 401 });
     }
 
     return NextResponse.json({
