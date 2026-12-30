@@ -25,12 +25,24 @@ import AuthScreen from '../components/AuthScreen';
 import { DEFAULT_PHOTO } from '../types/resume';
 
 export default function Page() {
-  const { data, updateHeader, setResumeData, setTemplate, setTemplateLanguage } = useResumeStore();
+  const {
+    data,
+    updateHeader,
+    setResumeData,
+    setTemplate,
+    setTemplateLanguage,
+    saveStatus,
+    saveError,
+    retrySave,
+    flushPendingSave,
+    resetForLogout,
+  } = useResumeStore();
   
   // Auth state
   const [user, setUser] = useState<{ id: string; email: string; isAdmin: boolean } | null>(null);
   const [loading, setLoading] = useState(true);
   const [resumeLoaded, setResumeLoaded] = useState(false);
+  const hydratedDataRef = useRef<typeof data | null>(null);
 
   const [activeSection, setActiveSection] = useState<string | null>(null);
   const [isPreviewOpen, setIsPreviewOpen] = useState(false);
@@ -52,6 +64,7 @@ export default function Page() {
           if (resumeRes.ok) {
             const resumeData = await resumeRes.json();
             setResumeData(resumeData);
+            hydratedDataRef.current = useResumeStore.getState().data;
             setResumeLoaded(true);
           }
         }
@@ -64,17 +77,34 @@ export default function Page() {
     checkAuth();
   }, [setResumeData]);
 
-  // 2. Zustand Store Subscriber for Auto-Saving to Database
+  // 2. Zustand Store Subscriber for Debounced Serialized Auto-Saving
   React.useEffect(() => {
-    if (!resumeLoaded) return;
+    if (!resumeLoaded || !user) return;
 
-    // Subscribe to state updates
-    const unsubscribe = useResumeStore.subscribe((state) => {
-      state.saveToServer();
+    const unsubscribe = useResumeStore.subscribe((state, prevState) => {
+      if (state.data !== prevState.data && state.data !== hydratedDataRef.current) {
+        state.scheduleSave();
+      }
     });
 
-    return () => unsubscribe();
-  }, [resumeLoaded]);
+    const handleVisibilityOrExit = () => {
+      if (document.visibilityState === 'hidden') {
+        void flushPendingSave();
+      }
+    };
+    const handlePageHide = () => {
+      void flushPendingSave();
+    };
+
+    document.addEventListener('visibilitychange', handleVisibilityOrExit);
+    window.addEventListener('pagehide', handlePageHide);
+
+    return () => {
+      unsubscribe();
+      document.removeEventListener('visibilitychange', handleVisibilityOrExit);
+      window.removeEventListener('pagehide', handlePageHide);
+    };
+  }, [resumeLoaded, user, flushPendingSave]);
 
   // Handle successful login/signup from AuthScreen
   const handleAuthSuccess = async (userData: { id: string; email: string; isAdmin: boolean }) => {
@@ -85,6 +115,7 @@ export default function Page() {
       if (resumeRes.ok) {
         const resumeData = await resumeRes.json();
         setResumeData(resumeData);
+        hydratedDataRef.current = useResumeStore.getState().data;
         setResumeLoaded(true);
       }
     } catch (err) {
@@ -94,13 +125,15 @@ export default function Page() {
     }
   };
 
-  // Handle Logout
+  // Handle Logout (cancels pending autosaves and clears local state/storage)
   const handleLogout = async () => {
+    resetForLogout();
+    hydratedDataRef.current = null;
+    setResumeLoaded(false);
     try {
       const res = await fetch('/api/auth/logout', { method: 'POST' });
       if (res.ok) {
         setUser(null);
-        setResumeLoaded(false);
       }
     } catch (err) {
       console.error('Falha ao deslogar:', err);
@@ -176,12 +209,32 @@ export default function Page() {
             </span>
           )}
         </div>
-        <button
-          onClick={handleLogout}
-          className="flex items-center gap-1 text-gray-500 hover:text-red-600 transition-colors font-semibold cursor-pointer"
-        >
-          <LogOut className="w-3.5 h-3.5" /> Sair da Conta
-        </button>
+        <div className="flex items-center gap-4">
+          {saveStatus === 'saving' && (
+            <span className="text-amber-600 font-medium">Salvando alterações...</span>
+          )}
+          {saveStatus === 'saved' && (
+            <span className="text-emerald-600 font-medium">Alterações salvas</span>
+          )}
+          {saveStatus === 'error' && (
+            <span className="flex items-center gap-2 text-red-600 font-medium" role="alert">
+              <span>{saveError || 'Erro ao salvar'}</span>
+              <button
+                type="button"
+                onClick={() => void retrySave()}
+                className="underline font-bold hover:text-red-700 cursor-pointer"
+              >
+                Tentar novamente
+              </button>
+            </span>
+          )}
+          <button
+            onClick={handleLogout}
+            className="flex items-center gap-1 text-gray-500 hover:text-red-600 transition-colors font-semibold cursor-pointer"
+          >
+            <LogOut className="w-3.5 h-3.5" /> Sair da Conta
+          </button>
+        </div>
       </div>
 
       {/* ========================================================= */}
