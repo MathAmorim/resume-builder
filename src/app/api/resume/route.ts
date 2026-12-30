@@ -15,9 +15,10 @@ export async function GET() {
     }
 
     return NextResponse.json(resume);
-  } catch (error: any) {
+  } catch (error: unknown) {
+    console.error('Erro em GET /api/resume:', error);
     return NextResponse.json(
-      { error: error.message || 'Erro interno no servidor' },
+      { error: 'Erro interno no servidor' },
       { status: 500 }
     );
   }
@@ -34,9 +35,10 @@ export async function POST(req: NextRequest) {
     await db.updateResume(user.id, resumeData);
 
     return NextResponse.json({ success: true });
-  } catch (error: any) {
+  } catch (error: unknown) {
+    console.error('Erro em POST /api/resume:', error);
     return NextResponse.json(
-      { error: error.message || 'Erro interno no servidor' },
+      { error: 'Erro interno no servidor' },
       { status: 500 }
     );
   }

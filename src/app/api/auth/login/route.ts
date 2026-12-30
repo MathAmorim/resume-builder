@@ -6,14 +6,14 @@ export async function POST(req: NextRequest) {
   try {
     const { email, password } = await req.json();
 
-    if (!email || !password) {
+    if (typeof email !== 'string' || typeof password !== 'string' || !email.trim() || !password) {
       return NextResponse.json(
         { error: 'E-mail e senha são obrigatórios' },
         { status: 400 }
       );
     }
 
-    const user = await db.findUserByEmail(email);
+    const user = await db.findUserByEmail(email.trim());
     if (!user || user.passwordHash !== hashPassword(password)) {
       return NextResponse.json(
         { error: 'Credenciais inválidas' },
@@ -28,9 +28,10 @@ export async function POST(req: NextRequest) {
       email: user.email,
       isAdmin: user.isAdmin,
     });
-  } catch (error: any) {
+  } catch (error: unknown) {
+    console.error('Erro em POST /api/auth/login:', error);
     return NextResponse.json(
-      { error: error.message || 'Erro interno no servidor' },
+      { error: 'Erro interno no servidor' },
       { status: 500 }
     );
   }

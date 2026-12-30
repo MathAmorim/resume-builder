@@ -3,13 +3,14 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { db, emptyResumeData, hashPassword } from '../src/lib/db.ts';
+import { db, emptyResumeData, hashPassword } from '../src/lib/db';
 import {
   createSessionForUser,
+  getSessionCookieName,
   getSessionCookieOptions,
   resolveSessionUser,
   revokeSessionToken,
-} from '../src/lib/session.ts';
+} from '../src/lib/session';
 
 function setupTempDb() {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'resume-sessions-test-'));
@@ -77,33 +78,39 @@ test('sessão expirada é rejeitada e removida', async () => {
 
     assert.equal((await resolveSessionUser(token, now + 30_000))?.id, user.id);
     assert.equal(await resolveSessionUser(token, now + 61_000), null);
-    // Mesmo voltando o relógio, a sessão expirada já foi removida do banco
     assert.equal(await resolveSessionUser(token, now + 10_000), null);
   } finally {
     cleanup();
   }
 });
 
-test('logout invalida a sessão e impede reutilização do token anterior', async () => {
+test('logout e revogação global invalidam sessões e impedem reutilização', async () => {
   const cleanup = setupTempDb();
   try {
     const user = await db.createUser('logout@example.com', hashPassword('senha-logout'));
-    const { token } = await createSessionForUser(user.id);
+    const s1 = await createSessionForUser(user.id);
+    const s2 = await createSessionForUser(user.id);
 
-    assert.equal((await resolveSessionUser(token))?.id, user.id);
+    assert.equal((await resolveSessionUser(s1.token))?.id, user.id);
+    await revokeSessionToken(s1.token);
+    assert.equal(await resolveSessionUser(s1.token), null);
+    assert.equal((await resolveSessionUser(s2.token))?.id, user.id);
 
-    await revokeSessionToken(token);
-    assert.equal(await resolveSessionUser(token), null);
+    await db.deleteSessionsByUserId(user.id);
+    assert.equal(await resolveSessionUser(s2.token), null);
   } finally {
     cleanup();
   }
 });
 
-test('cookie de sessão usa HttpOnly, SameSite e Secure em produção', () => {
+test('cookie de sessão usa __Host-, HttpOnly, SameSite=strict e Secure em produção', () => {
+  assert.equal(getSessionCookieName('production'), '__Host-session_token');
+  assert.equal(getSessionCookieName('development'), 'session_token');
+
   const prodOpts = getSessionCookieOptions(3600, 'production');
   assert.equal(prodOpts.httpOnly, true);
   assert.equal(prodOpts.secure, true);
-  assert.equal(prodOpts.sameSite, 'lax');
+  assert.equal(prodOpts.sameSite, 'strict');
   assert.equal(prodOpts.maxAge, 3600);
   assert.equal(prodOpts.path, '/');
 

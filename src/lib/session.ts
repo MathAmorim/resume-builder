@@ -2,8 +2,13 @@ import crypto from 'crypto';
 import { db, type User } from './db';
 
 export const SESSION_COOKIE_NAME = 'session_token';
+export const PROD_SESSION_COOKIE_NAME = '__Host-session_token';
 export const LEGACY_USER_ID_COOKIE = 'userId';
 export const SESSION_TTL_SECONDS = 60 * 60 * 24 * 7; // 7 days
+
+export function getSessionCookieName(nodeEnv = process.env.NODE_ENV): string {
+  return nodeEnv === 'production' ? PROD_SESSION_COOKIE_NAME : SESSION_COOKIE_NAME;
+}
 
 export function generateSessionToken(): string {
   return crypto.randomBytes(32).toString('base64url');
@@ -20,7 +25,7 @@ export function getSessionCookieOptions(
   return {
     httpOnly: true,
     secure: nodeEnv === 'production',
-    sameSite: 'lax' as const,
+    sameSite: 'strict' as const,
     maxAge,
     path: '/',
   };
@@ -31,6 +36,7 @@ export async function createSessionForUser(
   ttlSeconds = SESSION_TTL_SECONDS,
   now = Date.now()
 ): Promise<{ token: string; expiresAt: number }> {
+  await db.deleteExpiredSessions(now);
   const token = generateSessionToken();
   const tokenHash = hashSessionToken(token);
   const expiresAt = now + ttlSeconds * 1000;

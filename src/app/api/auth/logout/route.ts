@@ -5,9 +5,10 @@ export async function POST() {
   try {
     await destroySessionCookie();
     return NextResponse.json({ success: true });
-  } catch (error: any) {
+  } catch (error: unknown) {
+    console.error('Erro em POST /api/auth/logout:', error);
     return NextResponse.json(
-      { error: error.message || 'Erro interno no servidor' },
+      { error: 'Erro interno no servidor' },
       { status: 500 }
     );
   }
