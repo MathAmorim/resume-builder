@@ -1,5 +1,10 @@
 import { NextRequest, NextResponse } from 'next/server';
-import { db, hashPassword } from '../../../../lib/db';
+import {
+  db,
+  hashPassword,
+  MIN_PASSWORD_LENGTH,
+  MAX_PASSWORD_LENGTH,
+} from '../../../../lib/db';
 import { createSessionCookie } from '../../../../lib/session-cookies';
 
 export async function POST(req: NextRequest) {
@@ -13,6 +18,15 @@ export async function POST(req: NextRequest) {
       );
     }
 
+    if (password.length < MIN_PASSWORD_LENGTH || password.length > MAX_PASSWORD_LENGTH) {
+      return NextResponse.json(
+        {
+          error: `A senha deve ter entre ${MIN_PASSWORD_LENGTH} e ${MAX_PASSWORD_LENGTH} caracteres`,
+        },
+        { status: 400 }
+      );
+    }
+
     const normalizedEmail = email.trim();
     const existingUser = await db.findUserByEmail(normalizedEmail);
     if (existingUser) {
@@ -22,7 +36,7 @@ export async function POST(req: NextRequest) {
       );
     }
 
-    const passwordHash = hashPassword(password);
+    const passwordHash = await hashPassword(password);
     const user = await db.createUser(normalizedEmail, passwordHash);
 
     await createSessionCookie(user.id);

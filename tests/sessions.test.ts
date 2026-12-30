@@ -38,8 +38,8 @@ test('sessão ausente ou ID de usuário forjado é rejeitado', async () => {
 test('sessão válida autentica o usuário dono e isola currículos entre contas', async () => {
   const cleanup = setupTempDb();
   try {
-    const alice = await db.createUser('alice@example.com', hashPassword('senha-alice'));
-    const bob = await db.createUser('bob@example.com', hashPassword('senha-bob'));
+    const alice = await db.createUser('alice@example.com', await hashPassword('senha-alice'));
+    const bob = await db.createUser('bob@example.com', await hashPassword('senha-bob'));
 
     const aliceResume = emptyResumeData();
     aliceResume.header.name = 'Alice Silva';
@@ -72,7 +72,7 @@ test('sessão válida autentica o usuário dono e isola currículos entre contas
 test('sessão expirada é rejeitada e removida', async () => {
   const cleanup = setupTempDb();
   try {
-    const user = await db.createUser('exp@example.com', hashPassword('senha-exp'));
+    const user = await db.createUser('exp@example.com', await hashPassword('senha-exp'));
     const now = Date.now();
     const { token } = await createSessionForUser(user.id, 60, now);
 
@@ -87,7 +87,7 @@ test('sessão expirada é rejeitada e removida', async () => {
 test('logout e revogação global invalidam sessões e impedem reutilização', async () => {
   const cleanup = setupTempDb();
   try {
-    const user = await db.createUser('logout@example.com', hashPassword('senha-logout'));
+    const user = await db.createUser('logout@example.com', await hashPassword('senha-logout'));
     const s1 = await createSessionForUser(user.id);
     const s2 = await createSessionForUser(user.id);
 

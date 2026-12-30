@@ -3,6 +3,25 @@ import fs from 'fs';
 import path from 'path';
 import crypto from 'crypto';
 import { type ResumeData, DEFAULT_PHOTO } from '../types/resume';
+import {
+  hashPassword,
+  hashPasswordSync,
+  verifyPassword,
+  verifyDummyPassword,
+  isModernPasswordHash,
+  MIN_PASSWORD_LENGTH,
+  MAX_PASSWORD_LENGTH,
+} from './password';
+
+export {
+  hashPassword,
+  hashPasswordSync,
+  verifyPassword,
+  verifyDummyPassword,
+  isModernPasswordHash,
+  MIN_PASSWORD_LENGTH,
+  MAX_PASSWORD_LENGTH,
+};
 
 // Arquivos locais de dados (ignorados pelo Git via .gitignore)
 const DEFAULT_DATA_DIR = path.join(process.cwd(), 'data');
@@ -38,10 +57,6 @@ interface UserRow {
   email: string;
   password_hash: string;
   is_admin: number;
-}
-
-export function hashPassword(password: string): string {
-  return crypto.createHash('sha256').update(password).digest('hex');
 }
 
 // Currículo em branco para contas novas (sem nenhum dado pessoal)
@@ -112,9 +127,15 @@ class SQLiteDatabase {
       CREATE INDEX IF NOT EXISTS idx_sessions_expires_at ON sessions(expires_at);
     `);
 
+    try {
+      this.seed(conn);
+    } catch (err) {
+      conn.close();
+      throw err;
+    }
+
     this.conn = conn;
     this.connPath = sqliteFile;
-    this.seed(conn);
     return conn;
   }
 
@@ -162,7 +183,7 @@ class SQLiteDatabase {
 
     // Banco novo: conta admin com currículo em branco
     const seedAdmin = conn.transaction(() => {
-      insertUser.run('user-admin', 'admin', hashPassword('admin'), 1);
+      insertUser.run('user-admin', 'admin', hashPasswordSync('admin'), 1);
       insertResume.run('user-admin', JSON.stringify(emptyResumeData()));
     });
     seedAdmin();
@@ -196,6 +217,12 @@ class SQLiteDatabase {
     });
     create();
     return user;
+  }
+
+  async updateUserPasswordHash(userId: string, passwordHash: string): Promise<void> {
+    this.db
+      .prepare('UPDATE users SET password_hash = ? WHERE id = ?')
+      .run(passwordHash, userId);
   }
 
   // Sessions API
