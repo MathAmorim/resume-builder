@@ -1,8 +1,5 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import fs from 'node:fs';
-import os from 'node:os';
-import path from 'node:path';
 import {
   db,
   emptyResumeData,
@@ -10,20 +7,10 @@ import {
   MAX_VERSIONS_PER_USER,
 } from '../src/lib/db';
 import { diffResumes } from '../src/lib/resume-diff';
-
-function setupTempDb() {
-  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'resume-versions-test-'));
-  process.env.RESUME_DB_PATH = path.join(dir, 'test.db');
-  db.close();
-  return () => {
-    db.close();
-    delete process.env.RESUME_DB_PATH;
-    fs.rmSync(dir, { recursive: true, force: true });
-  };
-}
+import { setupTestDb } from './test-db';
 
 test('cada alteração salva gera snapshot recuperável e restauração é não destrutiva', async () => {
-  const cleanup = setupTempDb();
+  const cleanup = await setupTestDb();
   try {
     const user = await db.createUser('hist@example.com', await hashPassword('SenhaHist!2026'));
 
@@ -55,12 +42,12 @@ test('cada alteração salva gera snapshot recuperável e restauração é não 
     assert.equal(versionsAfter.length, 3);
     assert.equal((await db.getResume(user.id))?.header.name, 'João v1');
   } finally {
-    cleanup();
+    await cleanup();
   }
 });
 
 test('isolamento entre contas impede leitura ou restauração de versão de outro usuário (anti-IDOR)', async () => {
-  const cleanup = setupTempDb();
+  const cleanup = await setupTestDb();
   try {
     const alice = await db.createUser('alice-v@example.com', await hashPassword('SenhaAlice!2026'));
     const bob = await db.createUser('bob-v@example.com', await hashPassword('SenhaBob!2026'));
@@ -75,12 +62,12 @@ test('isolamento entre contas impede leitura ou restauração de versão de outr
     assert.equal(await db.getResumeVersion(bob.id, aliceVersions[0].id), null);
     assert.equal(await db.restoreResumeVersion(bob.id, aliceVersions[0].id), null);
   } finally {
-    cleanup();
+    await cleanup();
   }
 });
 
 test('retenção limita o histórico por usuário a MAX_VERSIONS_PER_USER', async () => {
-  const cleanup = setupTempDb();
+  const cleanup = await setupTestDb();
   try {
     const user = await db.createUser('cap@example.com', await hashPassword('SenhaCap!2026'));
     const base = emptyResumeData();
@@ -96,6 +83,6 @@ test('retenção limita o histórico por usuário a MAX_VERSIONS_PER_USER', asyn
     assert.equal(list.length, MAX_VERSIONS_PER_USER);
     assert.equal(list[0].message, `Snap ${MAX_VERSIONS_PER_USER + 9}`);
   } finally {
-    cleanup();
+    await cleanup();
   }
 });

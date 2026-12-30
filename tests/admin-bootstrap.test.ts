@@ -1,12 +1,9 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import fs from 'node:fs';
-import os from 'node:os';
-import path from 'node:path';
 import { db, hashPassword, verifyPassword, validateAdminPassword } from '../src/lib/db';
+import { setupTestDb } from './test-db';
 
-function setupEnv(env: Record<string, string | undefined> = {}) {
-  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'resume-admin-test-'));
+async function setupEnv(env: Record<string, string | undefined> = {}) {
   const prevEmail = process.env.ADMIN_EMAIL;
   const prevPassword = process.env.ADMIN_PASSWORD;
 
@@ -15,46 +12,43 @@ function setupEnv(env: Record<string, string | undefined> = {}) {
   if (env.ADMIN_EMAIL !== undefined) process.env.ADMIN_EMAIL = env.ADMIN_EMAIL;
   if (env.ADMIN_PASSWORD !== undefined) process.env.ADMIN_PASSWORD = env.ADMIN_PASSWORD;
 
-  process.env.RESUME_DB_PATH = path.join(dir, 'test.db');
-  db.close();
+  const cleanupDb = await setupTestDb();
 
-  return () => {
-    db.close();
-    delete process.env.RESUME_DB_PATH;
+  return async () => {
+    await cleanupDb();
     if (prevEmail === undefined) delete process.env.ADMIN_EMAIL;
     else process.env.ADMIN_EMAIL = prevEmail;
     if (prevPassword === undefined) delete process.env.ADMIN_PASSWORD;
     else process.env.ADMIN_PASSWORD = prevPassword;
-    fs.rmSync(dir, { recursive: true, force: true });
   };
 }
 
 test('banco novo sem variáveis de ambiente não cria credencial padrão admin/admin', async () => {
-  const cleanup = setupEnv();
+  const cleanup = await setupEnv();
   try {
     assert.equal(await db.hasAnyUsers(), false);
     assert.equal(await db.findUserByEmail('admin'), null);
   } finally {
-    cleanup();
+    await cleanup();
   }
 });
 
 test('bootstrap via ambiente rejeita senha fraca inclusive em chamadas repetidas', async () => {
-  const cleanup = setupEnv({
+  const cleanup = await setupEnv({
     ADMIN_EMAIL: 'admin@empresa.com',
     ADMIN_PASSWORD: 'admin',
   });
   try {
     await assert.rejects(async () => db.hasAnyUsers(), /ADMIN_PASSWORD inválida/);
-    // Segunda chamada não pode pular seed() silenciosamente
+    // Segunda chamada não pode pular bootstrap silenciosamente
     await assert.rejects(async () => db.hasAnyUsers(), /ADMIN_PASSWORD inválida/);
   } finally {
-    cleanup();
+    await cleanup();
   }
 });
 
 test('bootstrap via ambiente cria admin forte de forma idempotente', async () => {
-  const cleanup = setupEnv({
+  const cleanup = await setupEnv({
     ADMIN_EMAIL: 'Ops@Empresa.com',
     ADMIN_PASSWORD: 'Str0ng!AdminPassword#2026',
   });
@@ -67,16 +61,16 @@ test('bootstrap via ambiente cria admin forte de forma idempotente', async () =>
     assert.equal((await verifyPassword('Str0ng!AdminPassword#2026', admin.passwordHash)).valid, true);
 
     // Reinicializar conexão não duplica nem falha
-    db.close();
+    await db.close();
     assert.equal(await db.hasAnyUsers(), true);
     assert.equal((await db.findUserByEmail('ops@empresa.com'))?.id, admin.id);
   } finally {
-    cleanup();
+    await cleanup();
   }
 });
 
 test('createInitialAdmin funciona mesmo se um usuário comum já existir, e bloqueia um segundo admin', async () => {
-  const cleanup = setupEnv();
+  const cleanup = await setupEnv();
   try {
     await db.createUser('comum@empresa.com', await hashPassword('senha-comum'));
 
@@ -95,7 +89,7 @@ test('createInitialAdmin funciona mesmo se um usuário comum já existir, e bloq
       /ADMIN_ALREADY_EXISTS/
     );
   } finally {
-    cleanup();
+    await cleanup();
   }
 });
 

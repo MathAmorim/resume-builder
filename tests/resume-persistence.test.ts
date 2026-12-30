@@ -1,21 +1,8 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import fs from 'node:fs';
-import os from 'node:os';
-import path from 'node:path';
 import { db, emptyResumeData, hashPassword } from '../src/lib/db';
 import { DEFAULT_PHOTO } from '../src/types/resume';
-
-function setupTempDb() {
-  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'resume-persistence-test-'));
-  process.env.RESUME_DB_PATH = path.join(dir, 'test.db');
-  db.close();
-  return () => {
-    db.close();
-    delete process.env.RESUME_DB_PATH;
-    fs.rmSync(dir, { recursive: true, force: true });
-  };
-}
+import { setupTestDb } from './test-db';
 
 test('emptyResumeData fornece estrutura inicial válida sem dados pessoais', () => {
   const empty = emptyResumeData();
@@ -28,8 +15,8 @@ test('emptyResumeData fornece estrutura inicial válida sem dados pessoais', () 
   assert.deepEqual(empty.skills, []);
 });
 
-test('persistência de currículo sobrevive à reinicialização da conexão SQLite', async () => {
-  const cleanup = setupTempDb();
+test('persistência de currículo sobrevive à reinicialização da conexão PostgreSQL', async () => {
+  const cleanup = await setupTestDb();
   try {
     const user = await db.createUser('maria@example.com', await hashPassword('SenhaSegura!2026'));
 
@@ -57,24 +44,24 @@ test('persistência de currículo sobrevive à reinicialização da conexão SQL
           description: 'Liderança técnica de squads.',
         },
       ],
-      skills: ['TypeScript', 'Node.js', 'SQLite'],
+      skills: ['TypeScript', 'Node.js', 'PostgreSQL'],
       template: 'modern' as const,
       templateLanguage: 'en' as const,
     };
 
     await db.updateResume(user.id, updated);
 
-    // Fecha e reabre o SQLite para garantir persistência em disco
-    db.close();
+    // Fecha e reabre o Prisma Client para garantir persistência no PostgreSQL
+    await db.close();
     const reloaded = await db.getResume(user.id);
     assert.deepEqual(reloaded, updated);
   } finally {
-    cleanup();
+    await cleanup();
   }
 });
 
 test('isolamento entre contas impede que alterações de um usuário afetem outro', async () => {
-  const cleanup = setupTempDb();
+  const cleanup = await setupTestDb();
   try {
     const userA = await db.createUser('a@example.com', await hashPassword('SenhaForteA!2026'));
     const userB = await db.createUser('b@example.com', await hashPassword('SenhaForteB!2026'));
@@ -91,6 +78,6 @@ test('isolamento entre contas impede que alterações de um usuário afetem outr
 
     assert.equal(await db.getResume('usuario-inexistente'), null);
   } finally {
-    cleanup();
+    await cleanup();
   }
 });
