@@ -44,7 +44,7 @@ try {
     process.exit(0);
   }
 
-  await db.createInitialAdmin(email, hashPassword(password));
+  await db.createInitialAdmin(email, await hashPassword(password));
   console.log(`Administrador inicial criado com sucesso para ${email}.`);
 } catch (error) {
   const message = error instanceof Error ? error.message : String(error);

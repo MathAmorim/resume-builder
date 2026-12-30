@@ -3,6 +3,25 @@ import fs from 'fs';
 import path from 'path';
 import crypto from 'crypto';
 import { type ResumeData, DEFAULT_PHOTO } from '../types/resume';
+import {
+  hashPassword,
+  hashPasswordSync,
+  verifyPassword,
+  verifyDummyPassword,
+  isModernPasswordHash,
+  MIN_PASSWORD_LENGTH,
+  MAX_PASSWORD_LENGTH,
+} from './password';
+
+export {
+  hashPassword,
+  hashPasswordSync,
+  verifyPassword,
+  verifyDummyPassword,
+  isModernPasswordHash,
+  MIN_PASSWORD_LENGTH,
+  MAX_PASSWORD_LENGTH,
+};
 
 // Arquivos locais de dados (ignorados pelo Git via .gitignore)
 const DEFAULT_DATA_DIR = path.join(process.cwd(), 'data');
@@ -52,7 +71,6 @@ function resolveSqliteFile(): string {
   return path.join(DEFAULT_DATA_DIR, 'resume.db');
 }
 
-
 export interface User {
   id: string;
   email: string;
@@ -75,10 +93,6 @@ interface UserRow {
   email: string;
   password_hash: string;
   is_admin: number;
-}
-
-export function hashPassword(password: string): string {
-  return crypto.createHash('sha256').update(password).digest('hex');
 }
 
 // Currículo em branco para contas novas (sem nenhum dado pessoal)
@@ -136,6 +150,17 @@ class SQLiteDatabase {
         updated_at DATETIME DEFAULT CURRENT_TIMESTAMP,
         FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE
       );
+
+      CREATE TABLE IF NOT EXISTS sessions (
+        token_hash TEXT PRIMARY KEY,
+        user_id TEXT NOT NULL,
+        expires_at INTEGER NOT NULL,
+        created_at DATETIME DEFAULT CURRENT_TIMESTAMP,
+        FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE
+      );
+
+      CREATE INDEX IF NOT EXISTS idx_sessions_user_id ON sessions(user_id);
+      CREATE INDEX IF NOT EXISTS idx_sessions_expires_at ON sessions(expires_at);
     `);
 
     try {
@@ -233,7 +258,7 @@ class SQLiteDatabase {
       }
 
       const adminId = `admin-${crypto.randomUUID()}`;
-      insertUser.run(adminId, envEmail, hashPassword(envPassword), 1);
+      insertUser.run(adminId, envEmail, hashPasswordSync(envPassword), 1);
       insertResume.run(adminId, JSON.stringify(emptyResumeData()));
     });
     seedAdmin.immediate();
@@ -306,6 +331,51 @@ class SQLiteDatabase {
     });
     create();
     return user;
+  }
+
+  async updateUserPasswordHash(userId: string, passwordHash: string): Promise<void> {
+    this.db
+      .prepare('UPDATE users SET password_hash = ? WHERE id = ?')
+      .run(passwordHash, userId);
+  }
+
+  // Sessions API
+  async createSession(tokenHash: string, userId: string, expiresAt: number): Promise<void> {
+    this.db
+      .prepare('INSERT INTO sessions (token_hash, user_id, expires_at) VALUES (?, ?, ?)')
+      .run(tokenHash, userId, expiresAt);
+  }
+
+  async findUserBySessionTokenHash(tokenHash: string, now = Date.now()): Promise<User | null> {
+    const row = this.db
+      .prepare(
+        `SELECT u.id, u.email, u.password_hash, u.is_admin, s.expires_at
+         FROM sessions s
+         INNER JOIN users u ON u.id = s.user_id
+         WHERE s.token_hash = ?`
+      )
+      .get(tokenHash) as (UserRow & { expires_at: number }) | undefined;
+
+    if (!row) return null;
+
+    if (row.expires_at <= now) {
+      this.db.prepare('DELETE FROM sessions WHERE token_hash = ?').run(tokenHash);
+      return null;
+    }
+
+    return rowToUser(row);
+  }
+
+  async deleteSession(tokenHash: string): Promise<void> {
+    this.db.prepare('DELETE FROM sessions WHERE token_hash = ?').run(tokenHash);
+  }
+
+  async deleteSessionsByUserId(userId: string): Promise<void> {
+    this.db.prepare('DELETE FROM sessions WHERE user_id = ?').run(userId);
+  }
+
+  async deleteExpiredSessions(now = Date.now()): Promise<void> {
+    this.db.prepare('DELETE FROM sessions WHERE expires_at <= ?').run(now);
   }
 
   // Resume CRUD API

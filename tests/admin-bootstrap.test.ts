@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { db, hashPassword, validateAdminPassword } from '../src/lib/db';
+import { db, hashPassword, verifyPassword, validateAdminPassword } from '../src/lib/db';
 
 function setupEnv(env: Record<string, string | undefined> = {}) {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'resume-admin-test-'));
@@ -64,6 +64,7 @@ test('bootstrap via ambiente cria admin forte de forma idempotente', async () =>
     assert.ok(admin);
     assert.equal(admin.isAdmin, true);
     assert.equal(admin.email, 'ops@empresa.com');
+    assert.equal((await verifyPassword('Str0ng!AdminPassword#2026', admin.passwordHash)).valid, true);
 
     // Reinicializar conexão não duplica nem falha
     db.close();
@@ -77,11 +78,11 @@ test('bootstrap via ambiente cria admin forte de forma idempotente', async () =>
 test('createInitialAdmin funciona mesmo se um usuário comum já existir, e bloqueia um segundo admin', async () => {
   const cleanup = setupEnv();
   try {
-    await db.createUser('comum@empresa.com', hashPassword('senha-comum'));
+    await db.createUser('comum@empresa.com', await hashPassword('senha-comum'));
 
     const admin = await db.createInitialAdmin(
       'first-admin@empresa.com',
-      hashPassword('MyVeryStr0ng!SetupPass')
+      await hashPassword('MyVeryStr0ng!SetupPass')
     );
     assert.equal(admin.isAdmin, true);
 
@@ -89,7 +90,7 @@ test('createInitialAdmin funciona mesmo se um usuário comum já existir, e bloq
       async () =>
         db.createInitialAdmin(
           'attacker@empresa.com',
-          hashPassword('AnotherStr0ng!Pass123')
+          await hashPassword('AnotherStr0ng!Pass123')
         ),
       /ADMIN_ALREADY_EXISTS/
     );

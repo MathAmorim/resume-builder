@@ -1,14 +1,14 @@
 import { NextResponse } from 'next/server';
-import { cookies } from 'next/headers';
+import { destroySessionCookie } from '../../../../lib/session-cookies';
 
 export async function POST() {
   try {
-    const cookieStore = await cookies();
-    cookieStore.delete('userId');
+    await destroySessionCookie();
     return NextResponse.json({ success: true });
-  } catch (error: any) {
+  } catch (error: unknown) {
+    console.error('Erro em POST /api/auth/logout:', error);
     return NextResponse.json(
-      { error: error.message || 'Erro interno no servidor' },
+      { error: 'Erro interno no servidor' },
       { status: 500 }
     );
   }
