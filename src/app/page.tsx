@@ -107,16 +107,31 @@ export default function Page() {
     }
   };
 
-  // File Upload to Base64
+  // File Upload to Base64 (JPEG, PNG, WebP até 1 MB)
   const handlePhotoUpload = (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
-    if (file) {
-      const reader = new FileReader();
-      reader.onloadend = () => {
-        updateHeader({ photo: reader.result as string });
-      };
-      reader.readAsDataURL(file);
+    if (!file) return;
+
+    const allowedTypes = ['image/jpeg', 'image/png', 'image/webp'];
+    if (!allowedTypes.includes(file.type)) {
+      window.alert('Formato de imagem inválido. Envie apenas JPEG, PNG ou WebP.');
+      e.target.value = '';
+      return;
     }
+
+    if (file.size > 1_000_000) {
+      window.alert('A foto excede o limite de 1 MB.');
+      e.target.value = '';
+      return;
+    }
+
+    const reader = new FileReader();
+    reader.onloadend = () => {
+      if (typeof reader.result === 'string') {
+        updateHeader({ photo: reader.result });
+      }
+    };
+    reader.readAsDataURL(file);
   };
 
   // Trigger print
