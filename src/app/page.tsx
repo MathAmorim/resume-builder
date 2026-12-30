@@ -47,11 +47,9 @@ export default function Page() {
   const [activeSection, setActiveSection] = useState<string | null>(null);
   const [isPreviewOpen, setIsPreviewOpen] = useState(false);
   const fileInputRef = useRef<HTMLInputElement>(null);
-  const [mounted, setMounted] = useState(false);
 
   // 1. Initial auth check
   React.useEffect(() => {
-    setMounted(true);
     async function checkAuth() {
       try {
         const res = await fetch('/api/auth/me');
@@ -201,14 +199,6 @@ export default function Page() {
     // Restore original page title
     document.title = originalTitle;
   };
-
-  if (!mounted) {
-    return (
-      <div className="min-h-screen bg-white flex items-center justify-center text-gray-400 font-sans">
-        Carregando currículo...
-      </div>
-    );
-  }
 
   if (loading) {
     return (
@@ -665,10 +655,13 @@ export default function Page() {
       {/* ========================================================= */}
       {/* 3. INTERACTIVE EDIT MODALS                                */}
       {/* ========================================================= */}
-      <EditModal
-        section={activeSection}
-        onClose={() => setActiveSection(null)}
-      />
+      {activeSection && (
+        <EditModal
+          key={activeSection}
+          section={activeSection}
+          onClose={() => setActiveSection(null)}
+        />
+      )}
 
       {/* ========================================================= */}
       {/* 4. MODAL FOR PDF VISUALIZATION (PREVIEW ON SCREEN)        */}
