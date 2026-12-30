@@ -39,16 +39,15 @@ test('banco novo sem variáveis de ambiente não cria credencial padrão admin/a
   }
 });
 
-test('bootstrap via ambiente rejeita senha fraca ou previsível', async () => {
+test('bootstrap via ambiente rejeita senha fraca inclusive em chamadas repetidas', async () => {
   const cleanup = setupEnv({
     ADMIN_EMAIL: 'admin@empresa.com',
     ADMIN_PASSWORD: 'admin',
   });
   try {
-    await assert.rejects(
-      async () => db.hasAnyUsers(),
-      /ADMIN_PASSWORD inválida/
-    );
+    await assert.rejects(async () => db.hasAnyUsers(), /ADMIN_PASSWORD inválida/);
+    // Segunda chamada não pode pular seed() silenciosamente
+    await assert.rejects(async () => db.hasAnyUsers(), /ADMIN_PASSWORD inválida/);
   } finally {
     cleanup();
   }
@@ -56,7 +55,7 @@ test('bootstrap via ambiente rejeita senha fraca ou previsível', async () => {
 
 test('bootstrap via ambiente cria admin forte de forma idempotente', async () => {
   const cleanup = setupEnv({
-    ADMIN_EMAIL: 'ops@empresa.com',
+    ADMIN_EMAIL: 'Ops@Empresa.com',
     ADMIN_PASSWORD: 'Str0ng!AdminPassword#2026',
   });
   try {
@@ -64,7 +63,7 @@ test('bootstrap via ambiente cria admin forte de forma idempotente', async () =>
     const admin = await db.findUserByEmail('ops@empresa.com');
     assert.ok(admin);
     assert.equal(admin.isAdmin, true);
-    assert.equal(admin.passwordHash, hashPassword('Str0ng!AdminPassword#2026'));
+    assert.equal(admin.email, 'ops@empresa.com');
 
     // Reinicializar conexão não duplica nem falha
     db.close();
@@ -75,17 +74,16 @@ test('bootstrap via ambiente cria admin forte de forma idempotente', async () =>
   }
 });
 
-test('createInitialAdmin funciona uma única vez no primeiro acesso e bloqueia tentativas seguintes', async () => {
+test('createInitialAdmin funciona mesmo se um usuário comum já existir, e bloqueia um segundo admin', async () => {
   const cleanup = setupEnv();
   try {
-    assert.equal(await db.hasAnyUsers(), false);
+    await db.createUser('comum@empresa.com', hashPassword('senha-comum'));
 
     const admin = await db.createInitialAdmin(
       'first-admin@empresa.com',
       hashPassword('MyVeryStr0ng!SetupPass')
     );
     assert.equal(admin.isAdmin, true);
-    assert.equal(await db.hasAnyUsers(), true);
 
     await assert.rejects(
       async () =>
@@ -100,8 +98,10 @@ test('createInitialAdmin funciona uma única vez no primeiro acesso e bloqueia t
   }
 });
 
-test('validateAdminPassword rejeita senhas curtas ou sem complexidade mínima', () => {
+test('validateAdminPassword rejeita senhas curtas, longas demais, com espaços nas pontas ou sem complexidade', () => {
   assert.ok(validateAdminPassword('admin'));
   assert.ok(validateAdminPassword('apenasletraslongas'));
+  assert.ok(validateAdminPassword(' Senh@Forte2026! '));
+  assert.ok(validateAdminPassword('A1!'.repeat(50)));
   assert.equal(validateAdminPassword('Senh@Forte2026!'), null);
 });

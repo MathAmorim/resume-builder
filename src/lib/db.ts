@@ -9,6 +9,7 @@ const DEFAULT_DATA_DIR = path.join(process.cwd(), 'data');
 const LEGACY_JSON_FILE = path.join(process.cwd(), 'database.json');
 
 export const MIN_ADMIN_PASSWORD_LENGTH = 12;
+export const MAX_ADMIN_PASSWORD_LENGTH = 128;
 
 const DISALLOWED_ADMIN_PASSWORDS = new Set([
   'admin',
@@ -21,15 +22,23 @@ const DISALLOWED_ADMIN_PASSWORDS = new Set([
 ]);
 
 export function validateAdminPassword(password: string): string | null {
-  const trimmed = password.trim();
-  if (trimmed.length < MIN_ADMIN_PASSWORD_LENGTH) {
+  if (typeof password !== 'string') {
+    return 'A senha do administrador é inválida.';
+  }
+  if (password !== password.trim()) {
+    return 'A senha do administrador não deve começar nem terminar com espaços.';
+  }
+  if (password.length < MIN_ADMIN_PASSWORD_LENGTH) {
     return `A senha do administrador deve ter pelo menos ${MIN_ADMIN_PASSWORD_LENGTH} caracteres.`;
   }
-  if (DISALLOWED_ADMIN_PASSWORDS.has(trimmed.toLowerCase())) {
+  if (password.length > MAX_ADMIN_PASSWORD_LENGTH) {
+    return `A senha do administrador deve ter no máximo ${MAX_ADMIN_PASSWORD_LENGTH} caracteres.`;
+  }
+  if (DISALLOWED_ADMIN_PASSWORDS.has(password.toLowerCase())) {
     return 'A senha do administrador não pode ser uma senha padrão ou previsível.';
   }
-  const hasLetter = /[a-zA-Z]/.test(trimmed);
-  const hasNumberOrSymbol = /[^a-zA-Z\s]/.test(trimmed);
+  const hasLetter = /[a-zA-Z]/.test(password);
+  const hasNumberOrSymbol = /[^a-zA-Z\s]/.test(password);
   if (!hasLetter || !hasNumberOrSymbol) {
     return 'A senha do administrador deve combinar letras e números ou símbolos.';
   }
@@ -129,9 +138,15 @@ class SQLiteDatabase {
       );
     `);
 
+    try {
+      this.seed(conn);
+    } catch (err) {
+      conn.close();
+      throw err;
+    }
+
     this.conn = conn;
     this.connPath = sqliteFile;
-    this.seed(conn);
     return conn;
   }
 
@@ -158,7 +173,7 @@ class SQLiteDatabase {
         const legacy = JSON.parse(fs.readFileSync(LEGACY_JSON_FILE, 'utf-8')) as LegacySchema;
         const migrate = conn.transaction(() => {
           for (const u of legacy.users) {
-            insertUser.run(u.id, u.email, u.passwordHash, u.isAdmin ? 1 : 0);
+            insertUser.run(u.id, u.email.trim().toLowerCase(), u.passwordHash, u.isAdmin ? 1 : 0);
           }
           for (const r of legacy.resumes) {
             const resume: ResumeData = {
@@ -169,7 +184,7 @@ class SQLiteDatabase {
             insertResume.run(r.userId, JSON.stringify(resume));
           }
         });
-        migrate();
+        migrate.immediate();
       } catch (err) {
         console.error('Falha ao migrar database.json para SQLite:', err);
       }
@@ -183,7 +198,7 @@ class SQLiteDatabase {
     insertUser: Database.Statement,
     insertResume: Database.Statement
   ) {
-    const envEmail = process.env.ADMIN_EMAIL?.trim();
+    const envEmail = process.env.ADMIN_EMAIL?.trim().toLowerCase();
     const envPassword = process.env.ADMIN_PASSWORD;
 
     if (!envEmail && !envPassword) {
@@ -201,20 +216,27 @@ class SQLiteDatabase {
       throw new Error(`ADMIN_PASSWORD inválida: ${passwordError}`);
     }
 
-    const { adminCount } = conn
-      .prepare('SELECT COUNT(*) AS adminCount FROM users WHERE is_admin = 1')
-      .get() as { adminCount: number };
-    if (adminCount > 0) return;
-
-    const existing = conn.prepare('SELECT id FROM users WHERE email = ?').get(envEmail);
-    if (existing) return;
-
-    const adminId = `admin-${crypto.randomUUID()}`;
     const seedAdmin = conn.transaction(() => {
+      const { adminCount } = conn
+        .prepare('SELECT COUNT(*) AS adminCount FROM users WHERE is_admin = 1')
+        .get() as { adminCount: number };
+      if (adminCount > 0) return;
+
+      const existing = conn.prepare('SELECT id, is_admin FROM users WHERE email = ?').get(envEmail) as
+        | { id: string; is_admin: number }
+        | undefined;
+      if (existing) {
+        console.warn(
+          `Aviso: ADMIN_EMAIL (${envEmail}) já está em uso por outra conta; bootstrap de administrador ignorado.`
+        );
+        return;
+      }
+
+      const adminId = `admin-${crypto.randomUUID()}`;
       insertUser.run(adminId, envEmail, hashPassword(envPassword), 1);
       insertResume.run(adminId, JSON.stringify(emptyResumeData()));
     });
-    seedAdmin();
+    seedAdmin.immediate();
   }
 
   async hasAnyUsers(): Promise<boolean> {
@@ -225,18 +247,18 @@ class SQLiteDatabase {
   }
 
   async createInitialAdmin(email: string, passwordHash: string): Promise<User> {
-    const trimmedEmail = email.trim();
+    const normalizedEmail = email.trim().toLowerCase();
     const user: User = {
       id: `admin-${crypto.randomUUID()}`,
-      email: trimmedEmail,
+      email: normalizedEmail,
       passwordHash,
       isAdmin: true,
     };
 
     const create = this.db.transaction(() => {
-      const { count } = this.db.prepare('SELECT COUNT(*) AS count FROM users').get() as {
-        count: number;
-      };
+      const { count } = this.db
+        .prepare('SELECT COUNT(*) AS count FROM users WHERE is_admin = 1')
+        .get() as { count: number };
       if (count > 0) {
         throw new Error('ADMIN_ALREADY_EXISTS');
       }
@@ -249,13 +271,15 @@ class SQLiteDatabase {
         .run(user.id, JSON.stringify(emptyResumeData()));
     });
 
-    create();
+    create.immediate();
     return user;
   }
 
   // Users Auth API
   async findUserByEmail(email: string): Promise<User | null> {
-    const row = this.db.prepare('SELECT * FROM users WHERE email = ?').get(email) as UserRow | undefined;
+    const row = this.db
+      .prepare('SELECT * FROM users WHERE email = ?')
+      .get(email.trim().toLowerCase()) as UserRow | undefined;
     return row ? rowToUser(row) : null;
   }
 
@@ -265,9 +289,10 @@ class SQLiteDatabase {
   }
 
   async createUser(email: string, passwordHash: string): Promise<User> {
+    const normalizedEmail = email.trim().toLowerCase();
     const user: User = {
-      id: `user-${Date.now()}`,
-      email,
+      id: `user-${Date.now()}-${crypto.randomBytes(4).toString('hex')}`,
+      email: normalizedEmail,
       passwordHash,
       isAdmin: false,
     };
