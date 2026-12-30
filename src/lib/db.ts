@@ -131,6 +131,12 @@ class SQLiteDatabase {
       this.conn = null;
     }
 
+    if (process.env.K_SERVICE && !process.env.RESUME_DB_PATH) {
+      console.warn(
+        '[AVISO DE PERSISTÊNCIA] Executando SQLite em disco local efêmero (Cloud Run) sem RESUME_DB_PATH configurado para volume persistente. Dados serão perdidos ao reiniciar ou reimplantar o serviço.'
+      );
+    }
+
     fs.mkdirSync(path.dirname(sqliteFile), { recursive: true });
     const conn = new Database(sqliteFile);
     conn.pragma('journal_mode = WAL');
