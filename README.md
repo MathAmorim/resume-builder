@@ -93,6 +93,27 @@ Para criar o primeiro administrador de forma segura em pipelines de **auto-deplo
 
 ---
 
+## 💾 Persistência, Produção e Backup do SQLite
+
+O banco SQLite é salvo por padrão em `data/resume.db` (ou no caminho definido por `RESUME_DB_PATH`) com `journal_mode=WAL`.
+
+- **Requisitos de produção para SQLite local:**
+  - **Instância única:** SQLite em arquivo local suporta apenas **1 instância ativa** por arquivo de banco (múltiplas instâncias concorrentes não são suportadas; para escala horizontal, migre para banco gerenciado como Cloud SQL ou Firestore).
+  - **Volume persistente:** em servidores VM/Docker, monte um volume persistente e aponte `RESUME_DB_PATH` para ele. Em ambientes serverless de disco efêmero (como Cloud Run sem volume persistente), o servidor emite um aviso explícito no log porque os dados são perdidos em reinícios ou novos deploys.
+- **Backup consistente (compatível com WAL):**
+  ```bash
+  npm run db:backup -- ./data/backups/resume-backup.db
+  ```
+  Usa a API online nativa do SQLite (`backup()`) e grava o arquivo com permissão restrita (`0600`).
+- **Restauração verificada:**
+  ```bash
+  # Pare o servidor antes de restaurar
+  npm run db:restore -- ./data/backups/resume-backup.db
+  ```
+  Valida `PRAGMA integrity_check`, limpa arquivos `-wal`/`-shm` antigos e substitui o banco de forma atômica.
+
+---
+
 ## 🛠️ Tecnologias Utilizadas
 
 - **Frontend:** [Next.js](https://nextjs.org/) (App Router), [React](https://react.dev/), [Tailwind CSS](https://tailwindcss.com/)
