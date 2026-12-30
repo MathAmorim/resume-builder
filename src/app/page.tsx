@@ -18,12 +18,14 @@ import {
   ChevronDown,
   Phone,
   LogOut,
-  History
+  History,
+  Sparkles
 } from 'lucide-react';
 import EditModal from '../components/EditModal';
 import ResumePDF from '../components/ResumePDF';
 import AuthScreen from '../components/AuthScreen';
 import VersionHistoryModal from '../components/VersionHistoryModal';
+import AiTailorModal from '../components/AiTailorModal';
 import { DEFAULT_PHOTO } from '../types/resume';
 
 export default function Page() {
@@ -49,6 +51,7 @@ export default function Page() {
   const [activeSection, setActiveSection] = useState<string | null>(null);
   const [isPreviewOpen, setIsPreviewOpen] = useState(false);
   const [isHistoryOpen, setIsHistoryOpen] = useState(false);
+  const [isAiModalOpen, setIsAiModalOpen] = useState(false);
   const fileInputRef = useRef<HTMLInputElement>(null);
 
   // 1. Initial auth check
@@ -267,7 +270,14 @@ export default function Page() {
         <div className="flex flex-col items-center text-center relative mb-12">
           
           {/* Action Buttons Float Top Right */}
-          <div className="md:absolute md:top-2 md:right-0 flex gap-3 mt-6 md:mt-0">
+          <div className="md:absolute md:top-2 md:right-0 flex flex-wrap justify-center gap-3 mt-6 md:mt-0">
+            <button
+              onClick={() => setIsAiModalOpen(true)}
+              className="flex flex-col items-center justify-center w-24 h-24 border border-orange-300 bg-orange-50/40 rounded-lg hover:bg-orange-50 transition-colors group cursor-pointer"
+            >
+              <Sparkles className="w-6 h-6 text-orange-500 group-hover:text-orange-600 mb-2" />
+              <span className="text-[11px] text-orange-700 font-semibold leading-tight">Personalizar<br />com IA</span>
+            </button>
             <button
               onClick={() => setIsHistoryOpen(true)}
               className="flex flex-col items-center justify-center w-24 h-24 border border-gray-300 rounded-lg hover:bg-gray-50 transition-colors group cursor-pointer"
@@ -681,6 +691,26 @@ export default function Page() {
             hydratedDataRef.current = useResumeStore.getState().data;
           }}
           onClose={() => setIsHistoryOpen(false)}
+        />
+      )}
+
+      {isAiModalOpen && (
+        <AiTailorModal
+          currentResume={data}
+          onApply={(updated) => {
+            setResumeData(updated);
+            void useResumeStore.getState().saveToServer().then(() =>
+              fetch('/api/resume/versions', {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({
+                  message: 'Personalização aplicada via IA',
+                  source: 'ai',
+                }),
+              }).catch(() => {})
+            );
+          }}
+          onClose={() => setIsAiModalOpen(false)}
         />
       )}
 
