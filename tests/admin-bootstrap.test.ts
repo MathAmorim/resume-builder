@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { db, hashPassword, validateAdminPassword } from '../src/lib/db.ts';
+import { db, hashPassword, validateAdminPassword } from '../src/lib/db';
 
 function setupEnv(env: Record<string, string | undefined> = {}) {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'resume-admin-test-'));
