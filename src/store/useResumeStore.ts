@@ -1,5 +1,5 @@
 import { create } from 'zustand';
-import { persist } from 'zustand/middleware';
+import { AutosaveController } from '../lib/autosave';
 import { generateId } from '../lib/id';
 import {
   ResumeData,
@@ -49,6 +49,13 @@ interface ResumeState {
   setResumeData: (data: ResumeData) => void;
   setTemplate: (template: ResumeTemplate) => void;
   setTemplateLanguage: (lang: TemplateLanguage) => void;
+  saveStatus: 'idle' | 'saving' | 'saved' | 'error';
+  saveError: string | null;
+  dataVersion: number;
+  scheduleSave: () => void;
+  flushPendingSave: (keepalive?: boolean) => Promise<void>;
+  retrySave: () => Promise<void>;
+  resetForLogout: () => void;
   saveToServer: () => Promise<void>;
 }
 
@@ -84,9 +91,7 @@ const initialMockData: ResumeData = {
   templateLanguage: 'pt',
 };
 
-export const useResumeStore = create<ResumeState>()(
-  persist(
-    (set) => ({
+export const useResumeStore = create<ResumeState>()((set) => ({
   data: initialMockData,
   
   updateHeader: (header) =>
@@ -277,6 +282,8 @@ export const useResumeStore = create<ResumeState>()(
         template: data.template || 'classic',
         templateLanguage: data.templateLanguage || 'pt',
       },
+      saveStatus: 'idle',
+      saveError: null,
     })),
 
   setTemplate: (template) =>
@@ -285,6 +292,7 @@ export const useResumeStore = create<ResumeState>()(
         ...state.data,
         template,
       },
+      dataVersion: state.dataVersion + 1,
     })),
 
   setTemplateLanguage: (templateLanguage) =>
@@ -293,25 +301,70 @@ export const useResumeStore = create<ResumeState>()(
         ...state.data,
         templateLanguage,
       },
+      dataVersion: state.dataVersion + 1,
     })),
 
-  saveToServer: async () => {
-    const data = useResumeStore.getState().data;
-    try {
-      const res = await fetch('/api/resume', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify(data),
-      });
-      if (!res.ok) {
-        throw new Error('Erro ao salvar no servidor');
+  saveStatus: 'idle',
+  saveError: null,
+  dataVersion: 0,
+
+  scheduleSave: () => {
+    autosaveController.schedule(useResumeStore.getState().data);
+  },
+
+  flushPendingSave: async (keepalive = false) => {
+    await autosaveController.flush(keepalive);
+  },
+
+  retrySave: async () => {
+    await autosaveController.retry();
+  },
+
+  resetForLogout: () => {
+    autosaveController.cancelAndReset();
+    set({
+      data: initialMockData,
+      saveStatus: 'idle',
+      saveError: null,
+      dataVersion: 0,
+    });
+    if (typeof window !== 'undefined') {
+      try {
+        window.localStorage.removeItem('resume-builder-storage');
+      } catch {
+        // Ignora indisponibilidade de localStorage
       }
-    } catch (err) {
-      console.error('Error saving resume to database:', err);
     }
   },
-  }),
-  {
-    name: 'resume-builder-storage',
-  }
-));
+
+  saveToServer: async () => {
+    autosaveController.schedule(useResumeStore.getState().data);
+    await autosaveController.flush(false);
+  },
+}));
+
+export function hasPendingResumeSave(): boolean {
+  return autosaveController.hasPendingWork();
+}
+
+const autosaveController = new AutosaveController<ResumeData>({
+  debounceMs: 600,
+  saveFn: async (snapshot, options) => {
+    const body = JSON.stringify(snapshot);
+    const useKeepalive = Boolean(options?.keepalive) && body.length <= 60_000;
+    const res = await fetch('/api/resume', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body,
+      signal: useKeepalive ? undefined : options?.signal,
+      keepalive: useKeepalive,
+    });
+    if (!res.ok) {
+      const errBody = await res.json().catch(() => null);
+      throw new Error(errBody?.error || 'Erro ao salvar no servidor');
+    }
+  },
+  onStatusChange: (saveStatus, saveError) => {
+    useResumeStore.setState({ saveStatus, saveError });
+  },
+});
