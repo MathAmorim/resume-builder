@@ -1,11 +1,11 @@
 import { NextRequest, NextResponse } from 'next/server';
-import { cookies } from 'next/headers';
 import {
   db,
   hashPassword,
   MIN_PASSWORD_LENGTH,
   MAX_PASSWORD_LENGTH,
 } from '../../../../lib/db';
+import { createSessionCookie } from '../../../../lib/session-cookies';
 
 export async function POST(req: NextRequest) {
   try {
@@ -39,14 +39,7 @@ export async function POST(req: NextRequest) {
     const passwordHash = await hashPassword(password);
     const user = await db.createUser(normalizedEmail, passwordHash);
 
-    const cookieStore = await cookies();
-    cookieStore.set('userId', user.id, {
-      httpOnly: true,
-      secure: process.env.NODE_ENV === 'production',
-      sameSite: 'strict',
-      maxAge: 60 * 60 * 24 * 7, // 1 week
-      path: '/',
-    });
+    await createSessionCookie(user.id);
 
     return NextResponse.json({
       id: user.id,

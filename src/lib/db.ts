@@ -114,11 +114,28 @@ class SQLiteDatabase {
         updated_at DATETIME DEFAULT CURRENT_TIMESTAMP,
         FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE
       );
+
+      CREATE TABLE IF NOT EXISTS sessions (
+        token_hash TEXT PRIMARY KEY,
+        user_id TEXT NOT NULL,
+        expires_at INTEGER NOT NULL,
+        created_at DATETIME DEFAULT CURRENT_TIMESTAMP,
+        FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE
+      );
+
+      CREATE INDEX IF NOT EXISTS idx_sessions_user_id ON sessions(user_id);
+      CREATE INDEX IF NOT EXISTS idx_sessions_expires_at ON sessions(expires_at);
     `);
+
+    try {
+      this.seed(conn);
+    } catch (err) {
+      conn.close();
+      throw err;
+    }
 
     this.conn = conn;
     this.connPath = sqliteFile;
-    this.seed(conn);
     return conn;
   }
 
@@ -206,6 +223,45 @@ class SQLiteDatabase {
     this.db
       .prepare('UPDATE users SET password_hash = ? WHERE id = ?')
       .run(passwordHash, userId);
+  }
+
+  // Sessions API
+  async createSession(tokenHash: string, userId: string, expiresAt: number): Promise<void> {
+    this.db
+      .prepare('INSERT INTO sessions (token_hash, user_id, expires_at) VALUES (?, ?, ?)')
+      .run(tokenHash, userId, expiresAt);
+  }
+
+  async findUserBySessionTokenHash(tokenHash: string, now = Date.now()): Promise<User | null> {
+    const row = this.db
+      .prepare(
+        `SELECT u.id, u.email, u.password_hash, u.is_admin, s.expires_at
+         FROM sessions s
+         INNER JOIN users u ON u.id = s.user_id
+         WHERE s.token_hash = ?`
+      )
+      .get(tokenHash) as (UserRow & { expires_at: number }) | undefined;
+
+    if (!row) return null;
+
+    if (row.expires_at <= now) {
+      this.db.prepare('DELETE FROM sessions WHERE token_hash = ?').run(tokenHash);
+      return null;
+    }
+
+    return rowToUser(row);
+  }
+
+  async deleteSession(tokenHash: string): Promise<void> {
+    this.db.prepare('DELETE FROM sessions WHERE token_hash = ?').run(tokenHash);
+  }
+
+  async deleteSessionsByUserId(userId: string): Promise<void> {
+    this.db.prepare('DELETE FROM sessions WHERE user_id = ?').run(userId);
+  }
+
+  async deleteExpiredSessions(now = Date.now()): Promise<void> {
+    this.db.prepare('DELETE FROM sessions WHERE expires_at <= ?').run(now);
   }
 
   // Resume CRUD API
