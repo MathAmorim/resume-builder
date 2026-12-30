@@ -17,11 +17,13 @@ import {
   Plus,
   ChevronDown,
   Phone,
-  LogOut
+  LogOut,
+  History
 } from 'lucide-react';
 import EditModal from '../components/EditModal';
 import ResumePDF from '../components/ResumePDF';
 import AuthScreen from '../components/AuthScreen';
+import VersionHistoryModal from '../components/VersionHistoryModal';
 import { DEFAULT_PHOTO } from '../types/resume';
 
 export default function Page() {
@@ -46,6 +48,7 @@ export default function Page() {
 
   const [activeSection, setActiveSection] = useState<string | null>(null);
   const [isPreviewOpen, setIsPreviewOpen] = useState(false);
+  const [isHistoryOpen, setIsHistoryOpen] = useState(false);
   const fileInputRef = useRef<HTMLInputElement>(null);
 
   // 1. Initial auth check
@@ -264,7 +267,14 @@ export default function Page() {
         <div className="flex flex-col items-center text-center relative mb-12">
           
           {/* Action Buttons Float Top Right */}
-          <div className="md:absolute md:top-2 md:right-0 flex gap-4 mt-6 md:mt-0">
+          <div className="md:absolute md:top-2 md:right-0 flex gap-3 mt-6 md:mt-0">
+            <button
+              onClick={() => setIsHistoryOpen(true)}
+              className="flex flex-col items-center justify-center w-24 h-24 border border-gray-300 rounded-lg hover:bg-gray-50 transition-colors group cursor-pointer"
+            >
+              <History className="w-6 h-6 text-gray-400 group-hover:text-gray-600 mb-2" />
+              <span className="text-[11px] text-gray-500 font-medium leading-tight">Histórico<br />de versões</span>
+            </button>
             <button
               onClick={() => setIsPreviewOpen(true)}
               className="flex flex-col items-center justify-center w-24 h-24 border border-gray-300 rounded-lg hover:bg-gray-50 transition-colors group cursor-pointer"
@@ -660,6 +670,17 @@ export default function Page() {
           key={activeSection}
           section={activeSection}
           onClose={() => setActiveSection(null)}
+        />
+      )}
+
+      {isHistoryOpen && (
+        <VersionHistoryModal
+          currentResume={data}
+          onRestored={(restored) => {
+            setResumeData(restored);
+            hydratedDataRef.current = useResumeStore.getState().data;
+          }}
+          onClose={() => setIsHistoryOpen(false)}
         />
       )}
 

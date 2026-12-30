@@ -79,6 +79,29 @@ export interface User {
   isAdmin: boolean;
 }
 
+export type VersionSource = 'manual' | 'ai' | 'restore';
+
+export const MAX_VERSIONS_PER_USER = 50;
+export const MAX_VERSION_MESSAGE_LENGTH = 200;
+
+export interface ResumeVersion {
+  id: string;
+  userId: string;
+  message: string;
+  source: VersionSource;
+  createdAt: string;
+  data: ResumeData;
+}
+
+interface ResumeVersionRow {
+  id: string;
+  user_id: string;
+  data: string;
+  message: string;
+  source: string;
+  created_at: string;
+}
+
 export interface ResumeRecord {
   userId: string;
   resume: ResumeData;
@@ -116,6 +139,16 @@ const rowToUser = (row: UserRow): User => ({
   email: row.email,
   passwordHash: row.password_hash,
   isAdmin: row.is_admin === 1,
+});
+
+const rowToVersion = (row: ResumeVersionRow): ResumeVersion => ({
+  id: row.id,
+  userId: row.user_id,
+  message: row.message,
+  source:
+    row.source === 'ai' || row.source === 'restore' ? row.source : 'manual',
+  createdAt: row.created_at,
+  data: JSON.parse(row.data) as ResumeData,
 });
 
 class SQLiteDatabase {
@@ -168,6 +201,19 @@ class SQLiteDatabase {
 
       CREATE INDEX IF NOT EXISTS idx_sessions_user_id ON sessions(user_id);
       CREATE INDEX IF NOT EXISTS idx_sessions_expires_at ON sessions(expires_at);
+
+      CREATE TABLE IF NOT EXISTS resume_versions (
+        id TEXT PRIMARY KEY,
+        user_id TEXT NOT NULL,
+        data TEXT NOT NULL,
+        message TEXT NOT NULL DEFAULT '',
+        source TEXT NOT NULL DEFAULT 'manual',
+        created_at DATETIME DEFAULT CURRENT_TIMESTAMP,
+        FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE
+      );
+
+      CREATE INDEX IF NOT EXISTS idx_resume_versions_user_created
+        ON resume_versions(user_id, created_at DESC);
     `);
 
     try {
@@ -405,13 +451,144 @@ class SQLiteDatabase {
     return row ? (JSON.parse(row.data) as ResumeData) : null;
   }
 
-  async updateResume(userId: string, resume: ResumeData): Promise<void> {
+  async updateResume(
+    userId: string,
+    resume: ResumeData,
+    options?: { message?: string; source?: VersionSource; skipSnapshot?: boolean }
+  ): Promise<void> {
+    const serialized = JSON.stringify(resume);
+    const source: VersionSource =
+      options?.source === 'ai' || options?.source === 'restore'
+        ? options.source
+        : 'manual';
+    const message = (options?.message ?? '').trim().slice(0, MAX_VERSION_MESSAGE_LENGTH);
+
+    const tx = this.db.transaction(() => {
+      this.db
+        .prepare(
+          `INSERT INTO resumes (user_id, data, updated_at) VALUES (?, ?, CURRENT_TIMESTAMP)
+           ON CONFLICT(user_id) DO UPDATE SET data = excluded.data, updated_at = CURRENT_TIMESTAMP`
+        )
+        .run(userId, serialized);
+
+      if (!options?.skipSnapshot) {
+        const latest = this.db
+          .prepare(
+            `SELECT data FROM resume_versions
+             WHERE user_id = ?
+             ORDER BY rowid DESC
+             LIMIT 1`
+          )
+          .get(userId) as { data: string } | undefined;
+
+        if (!latest || latest.data !== serialized || message.length > 0) {
+          this.insertVersionRow(userId, serialized, message || 'Salvamento automático', source);
+        }
+      }
+    });
+    tx.immediate();
+  }
+
+  private insertVersionRow(
+    userId: string,
+    serializedData: string,
+    message: string,
+    source: VersionSource
+  ): ResumeVersion {
+    const id = generateId('ver');
     this.db
       .prepare(
-        `INSERT INTO resumes (user_id, data, updated_at) VALUES (?, ?, CURRENT_TIMESTAMP)
-         ON CONFLICT(user_id) DO UPDATE SET data = excluded.data, updated_at = CURRENT_TIMESTAMP`
+        `INSERT INTO resume_versions (id, user_id, data, message, source)
+         VALUES (?, ?, ?, ?, ?)`
       )
-      .run(userId, JSON.stringify(resume));
+      .run(id, userId, serializedData, message, source);
+
+    // Retenção: mantém apenas as últimas MAX_VERSIONS_PER_USER versões por usuário
+    this.db
+      .prepare(
+        `DELETE FROM resume_versions
+         WHERE user_id = ?
+           AND rowid NOT IN (
+             SELECT rowid FROM resume_versions
+             WHERE user_id = ?
+             ORDER BY rowid DESC
+             LIMIT ?
+           )`
+      )
+      .run(userId, userId, MAX_VERSIONS_PER_USER);
+
+    const row = this.db
+      .prepare('SELECT * FROM resume_versions WHERE id = ? AND user_id = ?')
+      .get(id, userId) as ResumeVersionRow;
+    return rowToVersion(row);
+  }
+
+  async createResumeVersion(
+    userId: string,
+    resume: ResumeData,
+    message = '',
+    source: VersionSource = 'manual'
+  ): Promise<ResumeVersion> {
+    const cleanMessage = message.trim().slice(0, MAX_VERSION_MESSAGE_LENGTH) || 'Snapshot salvo';
+    const serialized = JSON.stringify(resume);
+    const tx = this.db.transaction(() =>
+      this.insertVersionRow(userId, serialized, cleanMessage, source)
+    );
+    return tx.immediate();
+  }
+
+  async listResumeVersions(userId: string, limit = MAX_VERSIONS_PER_USER): Promise<ResumeVersion[]> {
+    const capped = Math.min(Math.max(1, limit), MAX_VERSIONS_PER_USER);
+    const rows = this.db
+      .prepare(
+        `SELECT * FROM resume_versions
+         WHERE user_id = ?
+         ORDER BY rowid DESC
+         LIMIT ?`
+      )
+      .all(userId, capped) as ResumeVersionRow[];
+    return rows.map(rowToVersion);
+  }
+
+  async getResumeVersion(userId: string, versionId: string): Promise<ResumeVersion | null> {
+    const row = this.db
+      .prepare('SELECT * FROM resume_versions WHERE id = ? AND user_id = ?')
+      .get(versionId, userId) as ResumeVersionRow | undefined;
+    return row ? rowToVersion(row) : null;
+  }
+
+  async restoreResumeVersion(
+    userId: string,
+    versionId: string
+  ): Promise<{ resume: ResumeData; version: ResumeVersion } | null> {
+    const tx = this.db.transaction(() => {
+      const targetRow = this.db
+        .prepare('SELECT * FROM resume_versions WHERE id = ? AND user_id = ?')
+        .get(versionId, userId) as ResumeVersionRow | undefined;
+      if (!targetRow) return null;
+
+      this.db
+        .prepare(
+          `INSERT INTO resumes (user_id, data, updated_at) VALUES (?, ?, CURRENT_TIMESTAMP)
+           ON CONFLICT(user_id) DO UPDATE SET data = excluded.data, updated_at = CURRENT_TIMESTAMP`
+        )
+        .run(userId, targetRow.data);
+
+      const label = targetRow.message ? `Restaurado de: ${targetRow.message}` : 'Versão restaurada';
+      const newVersion = this.insertVersionRow(
+        userId,
+        targetRow.data,
+        label.slice(0, MAX_VERSION_MESSAGE_LENGTH),
+        'restore'
+      );
+
+      return {
+        resume: JSON.parse(targetRow.data) as ResumeData,
+        version: newVersion,
+      };
+    });
+
+    return tx.immediate();
   }
 }
 
