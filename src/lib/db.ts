@@ -2,12 +2,46 @@ import Database from 'better-sqlite3';
 import fs from 'fs';
 import path from 'path';
 import crypto from 'crypto';
-import { ResumeData, DEFAULT_PHOTO } from '../types/resume';
+import { type ResumeData, DEFAULT_PHOTO } from '../types/resume';
 
 // Arquivos locais de dados (ignorados pelo Git via .gitignore)
-const DATA_DIR = path.join(process.cwd(), 'data');
-const SQLITE_FILE = path.join(DATA_DIR, 'resume.db');
+const DEFAULT_DATA_DIR = path.join(process.cwd(), 'data');
 const LEGACY_JSON_FILE = path.join(process.cwd(), 'database.json');
+
+export const MIN_ADMIN_PASSWORD_LENGTH = 12;
+
+const DISALLOWED_ADMIN_PASSWORDS = new Set([
+  'admin',
+  'administrator',
+  'password',
+  '123456',
+  '123456789012',
+  'admin1234567',
+  'qwerty123456',
+]);
+
+export function validateAdminPassword(password: string): string | null {
+  const trimmed = password.trim();
+  if (trimmed.length < MIN_ADMIN_PASSWORD_LENGTH) {
+    return `A senha do administrador deve ter pelo menos ${MIN_ADMIN_PASSWORD_LENGTH} caracteres.`;
+  }
+  if (DISALLOWED_ADMIN_PASSWORDS.has(trimmed.toLowerCase())) {
+    return 'A senha do administrador não pode ser uma senha padrão ou previsível.';
+  }
+  const hasLetter = /[a-zA-Z]/.test(trimmed);
+  const hasNumberOrSymbol = /[^a-zA-Z\s]/.test(trimmed);
+  if (!hasLetter || !hasNumberOrSymbol) {
+    return 'A senha do administrador deve combinar letras e números ou símbolos.';
+  }
+  return null;
+}
+
+function resolveSqliteFile(): string {
+  if (process.env.RESUME_DB_PATH) {
+    return path.resolve(process.env.RESUME_DB_PATH);
+  }
+  return path.join(DEFAULT_DATA_DIR, 'resume.db');
+}
 
 
 export interface User {
@@ -62,12 +96,19 @@ const rowToUser = (row: UserRow): User => ({
 
 class SQLiteDatabase {
   private conn: Database.Database | null = null;
+  private connPath: string | null = null;
 
   private get db(): Database.Database {
-    if (this.conn) return this.conn;
+    const sqliteFile = resolveSqliteFile();
+    if (this.conn && this.connPath === sqliteFile) return this.conn;
 
-    fs.mkdirSync(DATA_DIR, { recursive: true });
-    const conn = new Database(SQLITE_FILE);
+    if (this.conn) {
+      this.conn.close();
+      this.conn = null;
+    }
+
+    fs.mkdirSync(path.dirname(sqliteFile), { recursive: true });
+    const conn = new Database(sqliteFile);
     conn.pragma('journal_mode = WAL');
     conn.pragma('foreign_keys = ON');
 
@@ -89,22 +130,30 @@ class SQLiteDatabase {
     `);
 
     this.conn = conn;
+    this.connPath = sqliteFile;
     this.seed(conn);
     return conn;
   }
 
-  // Popula o banco apenas na primeira execução (banco vazio)
+  close(): void {
+    if (this.conn) {
+      this.conn.close();
+      this.conn = null;
+      this.connPath = null;
+    }
+  }
+
+  // Migra dados legados e, opcionalmente, cria o primeiro admin via variáveis de ambiente
   private seed(conn: Database.Database) {
     const { count } = conn.prepare('SELECT COUNT(*) AS count FROM users').get() as { count: number };
-    if (count > 0) return;
 
     const insertUser = conn.prepare(
       'INSERT INTO users (id, email, password_hash, is_admin) VALUES (?, ?, ?, ?)'
     );
     const insertResume = conn.prepare('INSERT INTO resumes (user_id, data) VALUES (?, ?)');
 
-    // Migração única: importa o database.json legado, se existir localmente
-    if (fs.existsSync(LEGACY_JSON_FILE)) {
+    // Migração única: importa o database.json legado, se existir localmente e o banco estiver vazio
+    if (count === 0 && fs.existsSync(LEGACY_JSON_FILE)) {
       try {
         const legacy = JSON.parse(fs.readFileSync(LEGACY_JSON_FILE, 'utf-8')) as LegacySchema;
         const migrate = conn.transaction(() => {
@@ -121,18 +170,87 @@ class SQLiteDatabase {
           }
         });
         migrate();
-        if (legacy.users.length > 0) return;
       } catch (err) {
         console.error('Falha ao migrar database.json para SQLite:', err);
       }
     }
 
-    // Banco novo: conta admin com currículo em branco
+    this.bootstrapAdminFromEnv(conn, insertUser, insertResume);
+  }
+
+  private bootstrapAdminFromEnv(
+    conn: Database.Database,
+    insertUser: Database.Statement,
+    insertResume: Database.Statement
+  ) {
+    const envEmail = process.env.ADMIN_EMAIL?.trim();
+    const envPassword = process.env.ADMIN_PASSWORD;
+
+    if (!envEmail && !envPassword) {
+      return;
+    }
+
+    if (!envEmail || !envPassword) {
+      throw new Error(
+        'Configuração incompleta: defina tanto ADMIN_EMAIL quanto ADMIN_PASSWORD para criar o administrador inicial.'
+      );
+    }
+
+    const passwordError = validateAdminPassword(envPassword);
+    if (passwordError) {
+      throw new Error(`ADMIN_PASSWORD inválida: ${passwordError}`);
+    }
+
+    const { adminCount } = conn
+      .prepare('SELECT COUNT(*) AS adminCount FROM users WHERE is_admin = 1')
+      .get() as { adminCount: number };
+    if (adminCount > 0) return;
+
+    const existing = conn.prepare('SELECT id FROM users WHERE email = ?').get(envEmail);
+    if (existing) return;
+
+    const adminId = `admin-${crypto.randomUUID()}`;
     const seedAdmin = conn.transaction(() => {
-      insertUser.run('user-admin', 'admin', hashPassword('admin'), 1);
-      insertResume.run('user-admin', JSON.stringify(emptyResumeData()));
+      insertUser.run(adminId, envEmail, hashPassword(envPassword), 1);
+      insertResume.run(adminId, JSON.stringify(emptyResumeData()));
     });
     seedAdmin();
+  }
+
+  async hasAnyUsers(): Promise<boolean> {
+    const { count } = this.db.prepare('SELECT COUNT(*) AS count FROM users').get() as {
+      count: number;
+    };
+    return count > 0;
+  }
+
+  async createInitialAdmin(email: string, passwordHash: string): Promise<User> {
+    const trimmedEmail = email.trim();
+    const user: User = {
+      id: `admin-${crypto.randomUUID()}`,
+      email: trimmedEmail,
+      passwordHash,
+      isAdmin: true,
+    };
+
+    const create = this.db.transaction(() => {
+      const { count } = this.db.prepare('SELECT COUNT(*) AS count FROM users').get() as {
+        count: number;
+      };
+      if (count > 0) {
+        throw new Error('ADMIN_ALREADY_EXISTS');
+      }
+
+      this.db
+        .prepare('INSERT INTO users (id, email, password_hash, is_admin) VALUES (?, ?, ?, 1)')
+        .run(user.id, user.email, user.passwordHash);
+      this.db
+        .prepare('INSERT INTO resumes (user_id, data) VALUES (?, ?)')
+        .run(user.id, JSON.stringify(emptyResumeData()));
+    });
+
+    create();
+    return user;
   }
 
   // Users Auth API

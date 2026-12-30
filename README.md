@@ -16,7 +16,8 @@ Aplicação web completa e moderna para criação, edição e exportação de cu
   - Armazenamento em `data/resume.db` via `better-sqlite3`.
   - Salvamento automático de alterações em segundo plano.
 - **Autenticação e Multi-usuário:**
-  - Conta inicial de Administrador (`admin` / `admin`).
+  - Sem credenciais padrão fixas no código ou na interface.
+  - Fluxo de configuração inicial pronto para **auto-deploy** (via variáveis de ambiente ou tela de setup no primeiro acesso).
   - Criação de novas contas com currículo em branco para preenchimento.
 - **Privacidade e Proteção para o Git:**
   - Código-fonte 100% limpo, sem nenhum dado pessoal hardcoded.
@@ -65,13 +66,19 @@ start.bat
 
 ---
 
-## 🔐 Acesso ao Sistema
+## 🔐 Configuração Inicial do Administrador (Auto-deploy)
 
-- **Administrador Padrão:**
-  - **Usuário:** `admin`
-  - **Senha:** `admin`
+O sistema **não cria credenciais padrão fixas**. Existem duas formas seguras de inicializar o primeiro administrador:
+
+1. **Automático via variáveis de ambiente (recomendado para CI/CD e auto-deploy):**
+   Defina no ambiente de execução (sem commitar segredos no repositório):
+   - `ADMIN_EMAIL`: e-mail da conta administradora.
+   - `ADMIN_PASSWORD`: senha forte (mínimo de 12 caracteres, combinando letras com números ou símbolos).
+2. **Pelo navegador no primeiro acesso (quando o banco estiver vazio):**
+   - Ao abrir a aplicação sem usuários cadastrados, a tela de **Configuração Inicial** é exibida automaticamente para criar o primeiro administrador e bloqueada de forma permanente logo em seguida.
+   - Opcionalmente, defina `ADMIN_SETUP_TOKEN` no ambiente para exigir um token secreto antes de concluir o setup pela web.
 - **Novo Usuário:**
-  - Clique na aba **"Cadastre-se"** na tela de login para criar uma conta do zero com um currículo em branco.
+  - Após a configuração inicial, clique em **"Cadastre-se"** na tela de login para criar uma conta com currículo em branco.
 
 ---
 
