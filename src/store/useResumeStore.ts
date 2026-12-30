@@ -334,6 +334,16 @@ export const useResumeStore = create<ResumeState>()((set) => ({
       } catch {
         // Ignora indisponibilidade de localStorage
       }
+      try {
+        for (let i = window.sessionStorage.length - 1; i >= 0; i--) {
+          const key = window.sessionStorage.key(i);
+          if (key && key.startsWith('resume-builder-byok:')) {
+            window.sessionStorage.removeItem(key);
+          }
+        }
+      } catch {
+        // Ignora indisponibilidade de sessionStorage
+      }
     }
   },
 

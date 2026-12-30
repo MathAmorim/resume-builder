@@ -1,7 +1,8 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { db } from '../../../../lib/db';
 import { getAuthenticatedUser } from '../../../../lib/session-cookies';
-import { RateLimiter } from '../../../../lib/rate-limit';
+import { RateLimiter, getClientIp } from '../../../../lib/rate-limit';
+import { readBoundedText } from '../../../../lib/http-body';
 import {
   AITailorError,
   listAvailableProviders,
@@ -10,9 +11,14 @@ import {
 
 const MAX_TAILOR_BODY_BYTES = 32_768; // 32 KiB
 
-const aiTailorLimiter = new RateLimiter({
+const aiTailorUserLimiter = new RateLimiter({
   maxRequests: 10,
   windowMs: 60 * 60 * 1000, // 10 requests/hour per user
+});
+
+const aiTailorIpLimiter = new RateLimiter({
+  maxRequests: 20,
+  windowMs: 60 * 60 * 1000, // 20 requests/hour per IP (prevents multi-account rotation abuse)
 });
 
 export async function GET() {
@@ -41,27 +47,31 @@ export async function POST(req: NextRequest) {
       return NextResponse.json({ error: 'Não autenticado' }, { status: 401 });
     }
 
-    const limit = aiTailorLimiter.check(`ai:user:${user.id}`);
-    if (!limit.allowed) {
+    const clientIp = getClientIp(req.headers);
+    const ipLimit = aiTailorIpLimiter.check(`ai:ip:${clientIp}`);
+    if (!ipLimit.allowed) {
       return NextResponse.json(
         { error: 'Limite de personalizações com IA atingido. Tente novamente mais tarde.' },
         {
           status: 429,
-          headers: { 'Retry-After': String(limit.retryAfterSeconds) },
+          headers: { 'Retry-After': String(ipLimit.retryAfterSeconds) },
         }
       );
     }
 
-    const contentLength = Number(req.headers.get('content-length') || 0);
-    if (Number.isFinite(contentLength) && contentLength > MAX_TAILOR_BODY_BYTES) {
+    const userLimit = aiTailorUserLimiter.check(`ai:user:${user.id}`);
+    if (!userLimit.allowed) {
       return NextResponse.json(
-        { error: 'Corpo da requisição excede o limite permitido.' },
-        { status: 413 }
+        { error: 'Limite de personalizações com IA atingido. Tente novamente mais tarde.' },
+        {
+          status: 429,
+          headers: { 'Retry-After': String(userLimit.retryAfterSeconds) },
+        }
       );
     }
 
-    const rawText = await req.text();
-    if (Buffer.byteLength(rawText, 'utf8') > MAX_TAILOR_BODY_BYTES) {
+    const bodyRead = await readBoundedText(req, MAX_TAILOR_BODY_BYTES);
+    if (!bodyRead.ok) {
       return NextResponse.json(
         { error: 'Corpo da requisição excede o limite permitido.' },
         { status: 413 }
@@ -70,7 +80,7 @@ export async function POST(req: NextRequest) {
 
     let body: Record<string, unknown>;
     try {
-      const parsed = JSON.parse(rawText);
+      const parsed = JSON.parse(bodyRead.text);
       if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
         throw new Error('invalid');
       }
