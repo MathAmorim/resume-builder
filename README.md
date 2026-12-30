@@ -64,6 +64,11 @@ start.bat
 4. **Acesse no navegador:**
    Abra [http://localhost:3000](http://localhost:3000).
 
+5. **Execute os testes automatizados (isolados em banco temporário):**
+   ```bash
+   npm test
+   ```
+
 ---
 
 ## 🔐 Configuração Inicial do Administrador (Auto-deploy)
