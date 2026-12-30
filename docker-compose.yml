@@ -8,7 +8,7 @@ services:
       POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-resume_dev_password}
       POSTGRES_DB: ${POSTGRES_DB:-resume_builder}
     ports:
-      - "${POSTGRES_PORT:-5432}:5432"
+      - "127.0.0.1:${POSTGRES_PORT:-5432}:5432"
     volumes:
       - resume_builder_pgdata:/var/lib/postgresql/data
     healthcheck:

@@ -8,8 +8,18 @@ export async function setupTestDb(): Promise<() => Promise<void>> {
   if (process.env.NODE_ENV === 'production') {
     throw new Error('setupTestDb não pode ser executado com NODE_ENV=production.');
   }
-  if (!process.env.DATABASE_URL) {
+  if (process.env.TEST_DATABASE_URL) {
+    process.env.DATABASE_URL = process.env.TEST_DATABASE_URL;
+  } else if (!process.env.DATABASE_URL) {
     process.env.DATABASE_URL = DEFAULT_TEST_DATABASE_URL;
+  }
+
+  const parsedUrl = new URL(process.env.DATABASE_URL);
+  const allowedHosts = new Set(['localhost', '127.0.0.1', '::1']);
+  if (!allowedHosts.has(parsedUrl.hostname)) {
+    throw new Error(
+      `setupTestDb recusou executar TRUNCATE em host não-local (${parsedUrl.hostname}).`
+    );
   }
 
   await db.close();

@@ -408,8 +408,8 @@ class PostgresDatabase {
           select: { id: true },
         });
       } else {
-        await tx.resume.update({
-          where: { id: primary.id },
+        await tx.resume.updateMany({
+          where: { id: primary.id, userId },
           data: { data: toInputJson(resume) },
         });
       }
@@ -517,7 +517,8 @@ class PostgresDatabase {
 
   async listResumeVersions(userId: string, limit = MAX_VERSIONS_PER_USER): Promise<ResumeVersion[]> {
     const prisma = await this.ensureInitialized();
-    const capped = Math.min(Math.max(1, limit), MAX_VERSIONS_PER_USER);
+    const safeLimit = Number.isFinite(limit) ? Math.trunc(limit) : MAX_VERSIONS_PER_USER;
+    const capped = Math.min(Math.max(1, safeLimit), MAX_VERSIONS_PER_USER);
     const rows = await prisma.resumeVersion.findMany({
       where: { userId },
       orderBy: { seq: 'desc' },
@@ -563,10 +564,11 @@ class PostgresDatabase {
 
       const resumeData = fromJson(targetRow.data);
 
-      await tx.resume.update({
-        where: { id: targetRow.resumeId },
+      const updated = await tx.resume.updateMany({
+        where: { id: targetRow.resumeId, userId },
         data: { data: toInputJson(resumeData) },
       });
+      if (updated.count !== 1) return null;
 
       const label = targetRow.message ? `Restaurado de: ${targetRow.message}` : 'Versão restaurada';
       const newVersion = await this.insertVersionInTx(
