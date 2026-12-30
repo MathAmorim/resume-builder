@@ -2,12 +2,21 @@ import Database from 'better-sqlite3';
 import fs from 'fs';
 import path from 'path';
 import crypto from 'crypto';
-import { ResumeData, DEFAULT_PHOTO } from '../types/resume';
+import { type ResumeData, DEFAULT_PHOTO } from '../types/resume';
+import { hashPassword, verifyPassword, isModernPasswordHash } from './password';
+
+export { hashPassword, verifyPassword, isModernPasswordHash };
 
 // Arquivos locais de dados (ignorados pelo Git via .gitignore)
-const DATA_DIR = path.join(process.cwd(), 'data');
-const SQLITE_FILE = path.join(DATA_DIR, 'resume.db');
+const DEFAULT_DATA_DIR = path.join(process.cwd(), 'data');
 const LEGACY_JSON_FILE = path.join(process.cwd(), 'database.json');
+
+function resolveSqliteFile(): string {
+  if (process.env.RESUME_DB_PATH) {
+    return path.resolve(process.env.RESUME_DB_PATH);
+  }
+  return path.join(DEFAULT_DATA_DIR, 'resume.db');
+}
 
 
 export interface User {
@@ -34,10 +43,6 @@ interface UserRow {
   is_admin: number;
 }
 
-export function hashPassword(password: string): string {
-  return crypto.createHash('sha256').update(password).digest('hex');
-}
-
 // Currículo em branco para contas novas (sem nenhum dado pessoal)
 export const emptyResumeData = (): ResumeData => ({
   header: { photo: DEFAULT_PHOTO, name: '', email: '', currentRole: '' },
@@ -62,12 +67,19 @@ const rowToUser = (row: UserRow): User => ({
 
 class SQLiteDatabase {
   private conn: Database.Database | null = null;
+  private connPath: string | null = null;
 
   private get db(): Database.Database {
-    if (this.conn) return this.conn;
+    const sqliteFile = resolveSqliteFile();
+    if (this.conn && this.connPath === sqliteFile) return this.conn;
 
-    fs.mkdirSync(DATA_DIR, { recursive: true });
-    const conn = new Database(SQLITE_FILE);
+    if (this.conn) {
+      this.conn.close();
+      this.conn = null;
+    }
+
+    fs.mkdirSync(path.dirname(sqliteFile), { recursive: true });
+    const conn = new Database(sqliteFile);
     conn.pragma('journal_mode = WAL');
     conn.pragma('foreign_keys = ON');
 
@@ -89,8 +101,17 @@ class SQLiteDatabase {
     `);
 
     this.conn = conn;
+    this.connPath = sqliteFile;
     this.seed(conn);
     return conn;
+  }
+
+  close(): void {
+    if (this.conn) {
+      this.conn.close();
+      this.conn = null;
+      this.connPath = null;
+    }
   }
 
   // Popula o banco apenas na primeira execução (banco vazio)
@@ -148,7 +169,7 @@ class SQLiteDatabase {
 
   async createUser(email: string, passwordHash: string): Promise<User> {
     const user: User = {
-      id: `user-${Date.now()}`,
+      id: `user-${Date.now()}-${crypto.randomBytes(4).toString('hex')}`,
       email,
       passwordHash,
       isAdmin: false,
@@ -163,6 +184,12 @@ class SQLiteDatabase {
     });
     create();
     return user;
+  }
+
+  async updateUserPasswordHash(userId: string, passwordHash: string): Promise<void> {
+    this.db
+      .prepare('UPDATE users SET password_hash = ? WHERE id = ?')
+      .run(passwordHash, userId);
   }
 
   // Resume CRUD API

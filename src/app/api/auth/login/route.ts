@@ -1,6 +1,6 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { cookies } from 'next/headers';
-import { db, hashPassword } from '../../../../lib/db';
+import { db, hashPassword, verifyPassword } from '../../../../lib/db';
 
 export async function POST(req: NextRequest) {
   try {
@@ -14,11 +14,19 @@ export async function POST(req: NextRequest) {
     }
 
     const user = await db.findUserByEmail(email);
-    if (!user || user.passwordHash !== hashPassword(password)) {
+    const verification = user
+      ? verifyPassword(password, user.passwordHash)
+      : { valid: false, needsRehash: false };
+
+    if (!user || !verification.valid) {
       return NextResponse.json(
         { error: 'Credenciais inválidas' },
         { status: 401 }
       );
+    }
+
+    if (verification.needsRehash) {
+      await db.updateUserPasswordHash(user.id, hashPassword(password));
     }
 
     const cookieStore = await cookies();
